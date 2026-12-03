@@ -1,1 +1,1 @@
-# AI_Innovation_XMUM
+# Lecture Assist (LA soft)
