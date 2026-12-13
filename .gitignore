@@ -5,8 +5,6 @@
 .vercel/
 .DS_Store
 
-# Screenshot with a real student ID and attendance record: kept locally, never committed.
 references/inquiry-details-panel-template.png
 
-# Internal project notes: kept locally, never published to repositories or sites.
 CLAUDE.md
