@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, delete, select, update
 
 from app.api.dependencies import AnyStaff, Lecturers
 from app.api.serializers import proposal_json
@@ -23,7 +23,7 @@ from app.models import (
     StaffRole,
     StaffUser,
 )
-from app.schemas.api_inputs import ProposalActionIn, ProposalDocumentIn
+from app.schemas.api_inputs import DocumentPatch, ProposalActionIn, ProposalDocumentIn
 from app.services.export.syllabus_docx_writer import build_docx
 from app.services.export.syllabus_pdf_writer import build_pdf
 from app.services.lifecycle.inquiry_lifecycle import draft_schedule, evaluate_inquiry
@@ -153,6 +153,16 @@ def act(proposal_id: str, body: ProposalActionIn, session: Session = Depends(get
         after = apply_transition(before, user.role, body.action, body.comment)
     except WorkflowError as e:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+    # Atomic claim: of two simultaneous actions, only the one that still sees `before` wins.
+    claimed = session.exec(
+        update(ScheduleProposal)
+        .where(ScheduleProposal.id == proposal.id, ScheduleProposal.status == before)
+        .values(status=after)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if claimed != 1:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Someone else just acted on this proposal. Reload and try again.")
     proposal.status = after
     if body.action == "submit" and before == ProposalStatus.REVISION_REQUESTED:
         proposal.revision += 1
@@ -200,23 +210,24 @@ def audit_trail(proposal_id: str, session: Session = Depends(get_session), user:
     return [{"entity": r.entity, "action": r.action, "actor": r.actor, "detail": r.detail, "createdAt": r.created_at} for r in rows]
 
 
-def _merge_document(current: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, Any]:
     """Accept only editable fields; recompute `changed` per week against the original."""
+    incoming = patch.model_dump(by_alias=True, exclude_none=True, exclude={"weeks"})
     doc = dict(current)
     for key in EDITABLE_DOC_FIELDS:
         if key in incoming:
             value = incoming[key]
             if key in ("objectives", "texts"):
-                value = [str(x).strip() for x in value if str(x).strip()]
+                value = [x.strip() for x in value if x.strip()]
             doc[key] = value
-    incoming_weeks = {w.get("id"): w for w in incoming.get("weeks", [])}
+    incoming_weeks = {w.id: w.model_dump(exclude_none=True) for w in patch.weeks}
     weeks = []
     for week in current["weeks"]:
         w = dict(week)
-        patch = incoming_weeks.get(w["id"], {})
+        changes = incoming_weeks.get(w["id"], {})
         for key in EDITABLE_WEEK_FIELDS:
-            if key in patch:
-                w[key] = float(patch[key]) if key == "hours" else str(patch[key]).strip()
+            if key in changes:
+                w[key] = changes[key] if key == "hours" else changes[key].strip()
         w["changed"] = w["due"] != w["originalDue"] or w["hours"] != w["originalHours"]
         weeks.append(w)
     doc["weeks"] = weeks

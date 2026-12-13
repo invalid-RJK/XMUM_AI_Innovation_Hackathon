@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.services.analysis.comment_sanitizer import sanitize_comment
+from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 from app.services.survey.question_set_builder import COMMENT_KEY
 from app.services.trigger.overload_trigger_engine import TriggerDecision
 
@@ -101,6 +102,7 @@ For each theme give a short label (<= 6 words), a one-sentence neutral summary, 
 concerns (only if the comments or ratings point to them), and the ids of the comments that support it.
 Then write a 2-3 sentence overview for the reviewers. Never guess who wrote a comment or add details that
 are not in the data."""
+ANALYZE_SYSTEM += UNTRUSTED_DATA_RULE
 
 
 class ClusteredTheme(BaseModel):
@@ -128,10 +130,12 @@ def _claude_themes(agent: Any, groups_out: dict[str, Any], comments: list[tuple[
         lines.append(f"{group}s: {g['responses']} responses; flagged weeks {g['flaggedWeeks'] or 'none'}; "
                      f"share rating each week heavy or overwhelming: {shares}")
     lines.append("</aggregates>\n<schedule>")
-    lines += [f"Week {w['week']}: {w['topic']}" + (f" | due: {w['due']}" if w.get("due") else "") for w in plan]
+    for w in plan:
+        due = neutralize(w.get("due") or "", max_len=300)
+        lines.append(f"Week {w['week']}: {neutralize(w['topic'], max_len=300)}" + (f" | due: {due}" if due else ""))
     lines.append("</schedule>\n<comments>")
     # Angle brackets are neutralized so a comment cannot close its own tag.
-    lines += [f'<comment id="{i}" group="{g}">{c.replace("<", "‹").replace(">", "›")}</comment>' for i, (g, c) in enumerate(used)]
+    lines += [f'<comment id="{i}" group="{g}">{neutralize(c)}</comment>' for i, (g, c) in enumerate(used)]
     lines.append("</comments>")
     try:
         answer = agent.structured("analyze", system=ANALYZE_SYSTEM, prompt="\n".join(lines), output=ThemeAnalysis,
@@ -141,12 +145,12 @@ def _claude_themes(agent: Any, groups_out: dict[str, Any], comments: list[tuple[
     themes = []
     for t in answer.themes[:8]:
         ids = sorted({i for i in t.comment_ids if 0 <= i < len(used)})
-        if not ids or not t.label.strip():
+        if not ids or not clean_output(t.label, 60):
             continue  # a theme must be grounded in real comments
         themes.append({
             "key": re.sub(r"[^a-z0-9]+", "_", t.label.lower()).strip("_")[:40] or f"theme_{len(themes)}",
-            "label": t.label.strip()[:60],
-            "summary": t.summary.strip()[:300],
+            "label": clean_output(t.label, 60),
+            "summary": clean_output(t.summary, 300),
             "count": len(ids),
             "groups": sorted({used[i][0] for i in ids}),
             "weeks": sorted({w for w in t.weeks if 1 <= w <= weeks_count}),
@@ -156,7 +160,7 @@ def _claude_themes(agent: Any, groups_out: dict[str, Any], comments: list[tuple[
         return {}
     return {
         "themes": sorted(themes, key=lambda t: -t["count"]),
-        "overview": answer.overview.strip()[:600],
+        "overview": clean_output(answer.overview, 600),
         "method": "llm",
         "commentsAnalysed": len(used),
     }

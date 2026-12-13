@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.models import Course, RespondentGroup
+from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 
 LIKERT_LABELS = ["Very light", "Light", "Manageable", "Heavy", "Overwhelming"]
 AGREE_LABELS = ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"]
@@ -155,12 +156,14 @@ projects, deadline clustering, preparation or grading time).
 - key: short snake_case identifier, unique.
 - Never ask for names, IDs, contact details, demographics or anything that could identify a respondent.
 - Plain, neutral language; one idea per question; at most 200 characters."""
+DESIGN_SYSTEM += UNTRUSTED_DATA_RULE
 
 
 def _course_outline(course: Course) -> str:
-    lines = [f"{course.code} {course.name} ({course.credits} credits)"]
+    lines = [f"{neutralize(course.code, max_len=20)} {neutralize(course.name, max_len=200)} ({course.credits} credits)"]
     for w in course.plan:
-        lines.append(f"Week {w['week']}: {w['topic']}" + (f" | due: {w['due']}" if w.get("due") else ""))
+        due = neutralize(w.get("due") or "", max_len=300)
+        lines.append(f"Week {w['week']}: {neutralize(w['topic'], max_len=300)}" + (f" | due: {due}" if due else ""))
     return "\n".join(lines)
 
 
@@ -182,11 +185,15 @@ def design_question_set(course: Course, group: RespondentGroup, agent: Any | Non
             )
             extras = []
             for q in answer.questions[:6]:
+                # Respondents see these questions: plain wording only, no links or injected text.
+                prompt = clean_output(q.prompt, MAX_PROMPT)
+                if not prompt or "[removed]" in prompt or "[link removed]" in prompt or "[email removed]" in prompt:
+                    continue
                 if q.kind == "number":
                     lo, hi = max(0, q.min or 0), min(80, q.max or 40)
-                    extras.append(_number(q.key, q.prompt, lo, hi if hi > lo else lo + 40))
+                    extras.append(_number(q.key, prompt, lo, hi if hi > lo else lo + 40))
                 else:
-                    extras.append(_agree(q.key, q.prompt))
+                    extras.append(_agree(q.key, prompt))
             core = _core(course, group)
             questions = normalize_question_set(course, group, [core[WEEK_GRID_KEY], core[OVERALL_KEY], *extras, core[COMMENT_KEY]])
             if len(questions) >= 5:  # at least 2 usable context questions

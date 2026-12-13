@@ -7,6 +7,7 @@
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, or_, select
 
 from app.api.dependencies import Lecturers, optional_user
@@ -114,19 +115,23 @@ def submit_survey(token: str, body: SurveySubmitIn, request: Request, response: 
     if lecturer:
         if guard.lecturer_participated(session, inquiry.id, lecturer.email):
             raise HTTPException(status.HTTP_409_CONFLICT, "You have already answered this survey.")
-    else:
-        if guard.already_submitted(token, request.cookies):
-            raise HTTPException(status.HTTP_409_CONFLICT, "You have already submitted this survey from this browser.")
-        if guard.rate_limited(session, token, guard.client_ip(request)):
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many submissions from this network. Try again later.")
+    elif guard.already_submitted(token, request.cookies):
+        raise HTTPException(status.HTTP_409_CONFLICT, "You have already submitted this survey from this browser.")
     answers, errors = validate_answers(_questions(session, inquiry, group), body.answers)
     if errors:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"errors": errors})
+    # Counted after validation, so a form filled in wrongly does not use up the network's allowance.
+    if not lecturer and guard.rate_limited(session, token, guard.client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many submissions from this network. Try again later.")
     # Only the group tag and answers are stored: no IP, cookie, account, user agent or timestamp precision beyond submission time.
     session.add(SurveyResponse(inquiry_id=inquiry.id, group=group, answers=answers, submitted_at=now_iso()))
     if lecturer:
         guard.record_lecturer_participation(session, inquiry.id, lecturer.email)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as e:  # the same lecturer's other request got there first
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "You have already answered this survey.") from e
     if not lecturer:
         response.set_cookie(guard.cookie_name(token), guard.cookie_value(token), max_age=60 * 60 * 24 * 180,
                             httponly=True, samesite="lax", secure=request.url.scheme == "https")
