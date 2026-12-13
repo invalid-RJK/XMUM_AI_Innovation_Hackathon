@@ -1,0 +1,10 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlmodel>=0.0.22
+python-multipart>=0.0.9
+python-docx>=1.1
+pdfplumber>=0.11
+fpdf2>=2.8
+psycopg[binary]>=3.2     # Postgres driver (DATABASE_URL), used when deployed
+vercel-blob>=0.5.0       # private Vercel Blob storage (LA_STORAGE=blob), used when deployed
+anthropic>=2.20          # Claude agent steps (only used when ANTHROPIC_API_KEY is set)

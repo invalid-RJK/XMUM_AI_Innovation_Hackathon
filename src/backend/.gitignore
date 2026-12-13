@@ -1,0 +1,7 @@
+.venv/
+data/*.db
+data/uploads/
+data/exports/
+data/.secret
+__pycache__/
+.pytest_cache/

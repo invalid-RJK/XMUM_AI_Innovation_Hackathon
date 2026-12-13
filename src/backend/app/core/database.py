@@ -1,0 +1,68 @@
+"""SQLModel engine: SQLite locally, Postgres (DATABASE_URL) when deployed."""
+
+from collections.abc import Iterator
+
+from sqlalchemy import event, inspect, text
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.core.config import settings
+
+
+def _make_engine():
+    if settings.is_sqlite:
+        engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
+
+        @event.listens_for(engine, "connect")
+        def _enforce_foreign_keys(dbapi_conn, _):  # behave like Postgres, so FK mistakes show up locally
+            dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+        return engine
+    # Serverless functions are short-lived and many run at once: don't hold pooled connections
+    # (use the provider's pooled connection string, e.g. Neon's "-pooler" host).
+    return create_engine(settings.database_url, poolclass=NullPool, pool_pre_ping=True)
+
+
+engine = _make_engine()
+
+# Columns added after the first release, so existing local databases keep working: (table, column, DDL type).
+_ADDED_COLUMNS = [
+    ("course", "source_key", "VARCHAR"),
+    ("inquiry", "questions_source", "VARCHAR"),
+    ("inquiry", "questions_approved_at", "VARCHAR"),
+    ("inquiry", "questions_approved_by", "VARCHAR"),
+]
+
+
+def create_tables() -> None:
+    import app.models  # noqa: F401  (registers tables)
+
+    SQLModel.metadata.create_all(engine)
+    _add_missing_columns()
+
+
+def _add_missing_columns() -> None:
+    inspector = inspect(engine)
+    added: set[tuple[str, str]] = set()
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            if column in existing:
+                continue
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+            added.add((table, column))
+            if table == "course" and "source_path" in existing:
+                # Old rows stored an absolute path under data/uploads; the storage key is "uploads/<file name>".
+                for code, path in conn.execute(text("SELECT code, source_path FROM course WHERE source_path IS NOT NULL")):
+                    key = "uploads/" + path.replace("\\", "/").rsplit("/", 1)[-1]
+                    conn.execute(text("UPDATE course SET source_key = :k WHERE code = :c"), {"k": key, "c": code})
+        if any(t == "inquiry" and c.startswith("questions_approved") for t, c in added):
+            # Backfill once every new column exists: inquiries launched before question approval
+            # existed count as approved (their questions were already in use).
+            conn.execute(text("UPDATE inquiry SET questions_approved_at = created_at, questions_approved_by = 'migration' "
+                              "WHERE launched_at IS NOT NULL AND questions_approved_at IS NULL"))
+
+
+def get_session() -> Iterator[Session]:
+    with Session(engine) as session:
+        yield session

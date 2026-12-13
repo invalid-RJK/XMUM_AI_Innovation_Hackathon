@@ -1,0 +1,119 @@
+"""Step 1 with Claude: extracted document text -> structured syllabus.
+
+The result has the same shape as the rule-based parser (`ParsedSyllabus`), is checked by code,
+and is always shown to an admin for review before anything is saved. Any failure falls back to
+the rule-based parser.
+"""
+
+import re
+
+from pydantic import BaseModel, Field
+
+from app.services.ingest.document_text_extractor import ExtractedDocument
+from app.services.ingest.syllabus_structure_parser import FINAL_EXAM, ParsedSyllabus, estimate_week_hours, parse_syllabus
+from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
+
+# Long documents are not truncated silently: past this size the rule-based parser is used.
+MAX_DOCUMENT_CHARS = 150_000
+CODE = re.compile(r"^[A-Z]{2,4}\d{3,4}[A-Z]?$")
+
+SYSTEM = """You extract the structure of a university course syllabus for a workload-balancing tool.
+Copy wording from the document; do not invent content. Leave a field empty when the document does not contain it.
+
+Rules:
+- code: the course code without spaces, e.g. "CSC201". name: the course title without the code.
+- weeks: one entry per teaching week in order, numbered from 1. For each week give the topic, the
+  homework/reading (if any) and the items due that week. Join several due items with " + "
+  (e.g. "Assignment 2 + Lab 4"). Keep exams held in a teaching week (quizzes, midterms) as due items in that week.
+- A row that only holds the final exam (no topic of its own and no homework, usually in the exam period after
+  the last teaching week) is NOT a teaching week: leave it out of weeks and put its date or label in final_exam.
+- hours: the estimated student workload for that week in hours, only if the document states it; otherwise null.
+- final_exam: the final exam date (as written, e.g. "21 Dec 2026") or label if given.
+- notes: short warnings for the reviewer about anything ambiguous (e.g. a week you could not place)."""
+
+
+class ExtractedWeek(BaseModel):
+    week: int
+    topic: str
+    homework: str = ""
+    due: str = ""
+    hours: float | None = None
+
+
+class SyllabusExtraction(BaseModel):
+    code: str
+    name: str
+    location: str = ""
+    semester_line: str = ""
+    credits: int | None = None
+    purpose: str = ""
+    objectives: list[str] = Field(default_factory=list)
+    texts: list[str] = Field(default_factory=list)
+    weeks: list[ExtractedWeek] = Field(default_factory=list)
+    final_exam: str = ""
+    notes: list[str] = Field(default_factory=list)
+
+
+def render_document(doc: ExtractedDocument) -> str:
+    parts = ["## Paragraphs", *doc.paragraphs]
+    for i, table in enumerate(doc.tables, 1):
+        parts.append(f"## Table {i}")
+        parts += [" | ".join(cell.replace("\n", " / ") for cell in row) for row in table]
+    return "\n".join(parts)
+
+
+def to_parsed(x: SyllabusExtraction) -> ParsedSyllabus:
+    """Code-side checks on Claude's answer; raises LLMFailed if it is not usable."""
+    weeks = sorted(x.weeks, key=lambda w: w.week)
+    if not weeks or [w.week for w in weeks] != list(range(1, len(weeks) + 1)):
+        raise LLMFailed("Weeks are missing or not numbered 1..N.")
+    if any(not w.topic.strip() for w in weeks) or len(weeks) > 30:
+        raise LLMFailed("Implausible week list.")
+    out = ParsedSyllabus()
+    final_exam = x.final_exam.strip()
+    # The exam-period row is not a teaching week, even if the model listed it as one.
+    last = weeks[-1]
+    if len(weeks) > 1 and FINAL_EXAM.search(last.topic) and len(last.topic) <= 40 and not last.homework.strip() \
+            and not last.due.strip():
+        weeks = weeks[:-1]
+        final_exam = final_exam or last.topic.strip()
+    code = re.sub(r"\s+", "", x.code).upper()
+    out.code = code if CODE.match(code) else ""
+    out.name, out.location, out.semester_line = x.name.strip(), x.location.strip(), x.semester_line.strip()
+    out.credits = x.credits if x.credits and 1 <= x.credits <= 20 else 3
+    out.purpose = x.purpose.strip()
+    out.objectives = [o.strip() for o in x.objectives if o.strip()]
+    out.texts = [t.strip() for t in x.texts if t.strip()]
+    out.final_exam_label = final_exam
+    estimated = False
+    for w in weeks:
+        hours = w.hours if w.hours is not None and 0 <= w.hours <= 80 else None
+        if hours is None:
+            estimated = True
+            hours = estimate_week_hours(w.homework, w.due)
+        out.plan.append({"week": w.week, "label": f"Week {w.week}", "topic": w.topic.strip(),
+                         "homework": w.homework.strip(), "due": w.due.strip(), "hours": float(hours)})
+    out.warnings = [n.strip() for n in x.notes if n.strip()][:5]
+    if not out.code:
+        out.warnings.append("No valid course code found. Enter it before saving.")
+    if estimated:
+        out.warnings.append("Some weekly workload hours were estimated from homework and due items. Review them.")
+    return out
+
+
+def extract_syllabus(doc: ExtractedDocument, filename: str, agent: ClaudeAgent | None) -> tuple[ParsedSyllabus, str]:
+    """Returns (parsed syllabus, method) where method is "llm" or "rule-based"."""
+    text = render_document(doc)
+    if agent is not None and len(text) <= MAX_DOCUMENT_CHARS:
+        try:
+            answer = agent.structured(
+                "ingest", system=SYSTEM, output=SyllabusExtraction, effort="medium",
+                prompt=f"File name: {filename}\n\n<document>\n{text}\n</document>",
+            )
+            return to_parsed(answer), "llm"
+        except LLMFailed:
+            pass
+    parsed = parse_syllabus(doc, filename)
+    if agent is not None and len(text) > MAX_DOCUMENT_CHARS:
+        parsed.warnings.append("The document is too long for the AI extractor; the rule-based parser was used.")
+    return parsed, "rule-based"

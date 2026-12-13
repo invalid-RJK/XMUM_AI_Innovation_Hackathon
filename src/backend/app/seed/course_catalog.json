@@ -1,0 +1,598 @@
+[
+ {
+  "code": "SOF106",
+  "name": "Software Engineering Principles",
+  "location": "Block A3, Lecture Hall 2",
+  "credits": 3,
+  "total_hours": 42,
+  "purpose": "Introduce the principles, processes and tools used to design, build and maintain reliable software systems in teams.",
+  "objectives": [
+   "Apply requirements engineering techniques to real problems",
+   "Model systems with UML and design patterns",
+   "Work in an agile team using version control and CI"
+  ],
+  "texts": [
+   "Sommerville, I. Software Engineering (10th ed.)",
+   "Fowler, M. UML Distilled (3rd ed.)"
+  ],
+  "plan": [
+   {
+    "week": 1,
+    "topic": "Overview of Software Engineering",
+    "homework": "Read ch. 1",
+    "due": "",
+    "hours": 4
+   },
+   {
+    "week": 2,
+    "topic": "Software Processes & Agile",
+    "homework": "Read ch. 2-3",
+    "due": "Team formation form",
+    "hours": 5
+   },
+   {
+    "week": 3,
+    "topic": "Requirements Engineering",
+    "homework": "Stakeholder interviews",
+    "due": "",
+    "hours": 6
+   },
+   {
+    "week": 4,
+    "topic": "System Modelling with UML",
+    "homework": "Use-case diagrams",
+    "due": "Requirements spec (A1)",
+    "hours": 9
+   },
+   {
+    "week": 5,
+    "topic": "Architectural Design",
+    "homework": "Read ch. 6",
+    "due": "Quiz 1",
+    "hours": 8
+   },
+   {
+    "week": 6,
+    "topic": "Design Patterns",
+    "homework": "Pattern exercises",
+    "due": "UML model (A2)",
+    "hours": 11
+   },
+   {
+    "week": 7,
+    "topic": "Implementation & Version Control",
+    "homework": "Git workflow lab",
+    "due": "Lab report 1",
+    "hours": 10
+   },
+   {
+    "week": 8,
+    "topic": "Software Testing",
+    "homework": "Unit test lab",
+    "due": "Midterm project demo",
+    "hours": 12
+   },
+   {
+    "week": 9,
+    "topic": "Continuous Integration",
+    "homework": "CI pipeline setup",
+    "due": "",
+    "hours": 5
+   },
+   {
+    "week": 10,
+    "topic": "Software Evolution",
+    "homework": "Refactoring exercise",
+    "due": "Quiz 2",
+    "hours": 6
+   },
+   {
+    "week": 11,
+    "topic": "Project Management",
+    "homework": "Gantt chart",
+    "due": "",
+    "hours": 4
+   },
+   {
+    "week": 12,
+    "topic": "Quality Management",
+    "homework": "Code review",
+    "due": "Lab report 2",
+    "hours": 6
+   },
+   {
+    "week": 13,
+    "topic": "Security Engineering",
+    "homework": "Threat model",
+    "due": "Final project report",
+    "hours": 11
+   },
+   {
+    "week": 14,
+    "topic": "Revision",
+    "homework": "Past papers",
+    "due": "Final project demo",
+    "hours": 10
+   }
+  ],
+  "enrolled_students": 96,
+  "teaching_staff": 4,
+  "holiday_weeks": []
+ },
+ {
+  "code": "AIT103",
+  "name": "Introduction to Artificial Intelligence",
+  "location": "Block B1, Room 204",
+  "credits": 4,
+  "total_hours": 56,
+  "purpose": "Provide a foundation in search, knowledge representation, probabilistic reasoning and machine learning.",
+  "objectives": [
+   "Implement uninformed and informed search algorithms",
+   "Reason under uncertainty with Bayesian networks",
+   "Train and evaluate basic machine-learning models"
+  ],
+  "texts": [
+   "Russell & Norvig. Artificial Intelligence: A Modern Approach (4th ed.)"
+  ],
+  "plan": [
+   {
+    "week": 1,
+    "topic": "What is AI?",
+    "homework": "Read ch. 1",
+    "due": "",
+    "hours": 4
+   },
+   {
+    "week": 2,
+    "topic": "Intelligent Agents",
+    "homework": "Agent design exercise",
+    "due": "",
+    "hours": 5
+   },
+   {
+    "week": 3,
+    "topic": "Uninformed Search",
+    "homework": "BFS/DFS lab",
+    "due": "Lab 1",
+    "hours": 7
+   },
+   {
+    "week": 4,
+    "topic": "Informed Search",
+    "homework": "A* lab",
+    "due": "Lab 2",
+    "hours": 8
+   },
+   {
+    "week": 5,
+    "topic": "Adversarial Search",
+    "homework": "Minimax game",
+    "due": "Assignment 1",
+    "hours": 12
+   },
+   {
+    "week": 6,
+    "topic": "Constraint Satisfaction",
+    "homework": "Sudoku solver",
+    "due": "Quiz 1",
+    "hours": 10
+   },
+   {
+    "week": 7,
+    "topic": "Logic & Inference",
+    "homework": "Propositional logic set",
+    "due": "Lab 3",
+    "hours": 9
+   },
+   {
+    "week": 8,
+    "topic": "Probability Review",
+    "homework": "Problem set",
+    "due": "Midterm exam",
+    "hours": 12
+   },
+   {
+    "week": 9,
+    "topic": "Bayesian Networks",
+    "homework": "Inference lab",
+    "due": "Assignment 2",
+    "hours": 11
+   },
+   {
+    "week": 10,
+    "topic": "Decision Making",
+    "homework": "MDP exercise",
+    "due": "",
+    "hours": 6
+   },
+   {
+    "week": 11,
+    "topic": "Supervised Learning",
+    "homework": "Regression lab",
+    "due": "Lab 4",
+    "hours": 8
+   },
+   {
+    "week": 12,
+    "topic": "Neural Networks",
+    "homework": "MLP lab",
+    "due": "Quiz 2",
+    "hours": 9
+   },
+   {
+    "week": 13,
+    "topic": "Reinforcement Learning",
+    "homework": "Q-learning lab",
+    "due": "Group project",
+    "hours": 13
+   },
+   {
+    "week": 14,
+    "topic": "Ethics & Revision",
+    "homework": "Past papers",
+    "due": "Project presentation",
+    "hours": 9
+   }
+  ],
+  "enrolled_students": 120,
+  "teaching_staff": 5,
+  "holiday_weeks": []
+ },
+ {
+  "code": "BSC123",
+  "name": "Discrete Mathematics",
+  "location": "Block A1, Lecture Hall 1",
+  "credits": 3,
+  "total_hours": 42,
+  "purpose": "Develop the mathematical reasoning that underpins computer science.",
+  "objectives": [
+   "Construct direct, contrapositive and inductive proofs",
+   "Solve counting and recurrence problems",
+   "Apply graph theory to computing problems"
+  ],
+  "texts": [
+   "Rosen, K. Discrete Mathematics and Its Applications (8th ed.)"
+  ],
+  "plan": [
+   {
+    "week": 1,
+    "topic": "Logic & Propositions",
+    "homework": "Problem set 1",
+    "due": "",
+    "hours": 5
+   },
+   {
+    "week": 2,
+    "topic": "Predicates & Quantifiers",
+    "homework": "Problem set 2",
+    "due": "PS1",
+    "hours": 6
+   },
+   {
+    "week": 3,
+    "topic": "Proof Techniques",
+    "homework": "Proof exercises",
+    "due": "PS2",
+    "hours": 8
+   },
+   {
+    "week": 4,
+    "topic": "Sets & Functions",
+    "homework": "Problem set 3",
+    "due": "Quiz 1",
+    "hours": 7
+   },
+   {
+    "week": 5,
+    "topic": "Sequences & Sums",
+    "homework": "Problem set 4",
+    "due": "PS3",
+    "hours": 6
+   },
+   {
+    "week": 6,
+    "topic": "Mathematical Induction",
+    "homework": "Induction set",
+    "due": "PS4",
+    "hours": 9
+   },
+   {
+    "week": 7,
+    "topic": "Counting",
+    "homework": "Problem set 5",
+    "due": "Midterm exam",
+    "hours": 12
+   },
+   {
+    "week": 8,
+    "topic": "Permutations & Combinations",
+    "homework": "Problem set 6",
+    "due": "PS5",
+    "hours": 8
+   },
+   {
+    "week": 9,
+    "topic": "Recurrence Relations",
+    "homework": "Problem set 7",
+    "due": "PS6",
+    "hours": 9
+   },
+   {
+    "week": 10,
+    "topic": "Relations",
+    "homework": "Problem set 8",
+    "due": "PS7 + Quiz 2",
+    "hours": 11
+   },
+   {
+    "week": 11,
+    "topic": "Graphs",
+    "homework": "Graph exercises",
+    "due": "PS8",
+    "hours": 8
+   },
+   {
+    "week": 12,
+    "topic": "Trees",
+    "homework": "Tree exercises",
+    "due": "",
+    "hours": 5
+   },
+   {
+    "week": 13,
+    "topic": "Boolean Algebra",
+    "homework": "Problem set 9",
+    "due": "PS9",
+    "hours": 6
+   },
+   {
+    "week": 14,
+    "topic": "Revision",
+    "homework": "Past papers",
+    "due": "",
+    "hours": 6
+   }
+  ],
+  "enrolled_students": 80,
+  "teaching_staff": 3,
+  "holiday_weeks": []
+ },
+ {
+  "code": "MPU3192",
+  "name": "Malaysian Studies",
+  "location": "Block C2, Room 101",
+  "credits": 2,
+  "total_hours": 28,
+  "purpose": "Understand the history, society and governance of Malaysia.",
+  "objectives": [
+   "Describe the formation of Malaysia",
+   "Explain the federal constitution and system of government",
+   "Discuss national unity and development policies"
+  ],
+  "texts": [
+   "Ministry of Higher Education. Pengajian Malaysia (latest ed.)"
+  ],
+  "plan": [
+   {
+    "week": 1,
+    "topic": "Course Introduction",
+    "homework": "Reading 1",
+    "due": "",
+    "hours": 2
+   },
+   {
+    "week": 2,
+    "topic": "Early Malay States",
+    "homework": "Reading 2",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 3,
+    "topic": "Colonial Era",
+    "homework": "Reflection essay",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 4,
+    "topic": "Road to Independence",
+    "homework": "Reading 3",
+    "due": "Reflection essay",
+    "hours": 5
+   },
+   {
+    "week": 5,
+    "topic": "Formation of Malaysia",
+    "homework": "Group topic selection",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 6,
+    "topic": "Federal Constitution",
+    "homework": "Case study",
+    "due": "Quiz 1",
+    "hours": 5
+   },
+   {
+    "week": 7,
+    "topic": "System of Government",
+    "homework": "Reading 4",
+    "due": "Case study",
+    "hours": 6
+   },
+   {
+    "week": 8,
+    "topic": "Economic Development",
+    "homework": "Data exercise",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 9,
+    "topic": "Social Policies",
+    "homework": "Reading 5",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 10,
+    "topic": "National Unity",
+    "homework": "Group research",
+    "due": "Quiz 2",
+    "hours": 4
+   },
+   {
+    "week": 11,
+    "topic": "Foreign Policy",
+    "homework": "Reading 6",
+    "due": "",
+    "hours": 3
+   },
+   {
+    "week": 12,
+    "topic": "Malaysia in ASEAN",
+    "homework": "Presentation prep",
+    "due": "Group presentation",
+    "hours": 7
+   },
+   {
+    "week": 13,
+    "topic": "Contemporary Issues",
+    "homework": "Essay draft",
+    "due": "",
+    "hours": 4
+   },
+   {
+    "week": 14,
+    "topic": "Revision",
+    "homework": "Past papers",
+    "due": "Final essay",
+    "hours": 6
+   }
+  ],
+  "enrolled_students": 150,
+  "teaching_staff": 6,
+  "holiday_weeks": []
+ },
+ {
+  "code": "BSC125",
+  "name": "Calculus for Computing",
+  "location": "Block A1, Room 305",
+  "credits": 3,
+  "total_hours": 42,
+  "purpose": "Equip students with the calculus tools used in algorithms, graphics and machine learning.",
+  "objectives": [
+   "Differentiate and integrate common functions",
+   "Apply optimisation techniques",
+   "Use multivariable calculus in computing contexts"
+  ],
+  "texts": [
+   "Stewart, J. Calculus: Early Transcendentals (9th ed.)"
+  ],
+  "plan": [
+   {
+    "week": 1,
+    "topic": "Functions & Limits",
+    "homework": "Exercise 1",
+    "due": "",
+    "hours": 5
+   },
+   {
+    "week": 2,
+    "topic": "Continuity",
+    "homework": "Exercise 2",
+    "due": "Ex 1",
+    "hours": 5
+   },
+   {
+    "week": 3,
+    "topic": "Derivatives",
+    "homework": "Exercise 3",
+    "due": "Ex 2",
+    "hours": 7
+   },
+   {
+    "week": 4,
+    "topic": "Differentiation Rules",
+    "homework": "Exercise 4",
+    "due": "Ex 3 + Quiz 1",
+    "hours": 10
+   },
+   {
+    "week": 5,
+    "topic": "Applications of Derivatives",
+    "homework": "Optimisation set",
+    "due": "Ex 4",
+    "hours": 8
+   },
+   {
+    "week": 6,
+    "topic": "Integrals",
+    "homework": "Exercise 5",
+    "due": "Optimisation set",
+    "hours": 9
+   },
+   {
+    "week": 7,
+    "topic": "Integration Techniques",
+    "homework": "Exercise 6",
+    "due": "Midterm exam",
+    "hours": 12
+   },
+   {
+    "week": 8,
+    "topic": "Applications of Integrals",
+    "homework": "Exercise 7",
+    "due": "Ex 5 + Ex 6",
+    "hours": 11
+   },
+   {
+    "week": 9,
+    "topic": "Sequences & Series",
+    "homework": "Exercise 8",
+    "due": "Ex 7",
+    "hours": 7
+   },
+   {
+    "week": 10,
+    "topic": "Partial Derivatives",
+    "homework": "Exercise 9",
+    "due": "Quiz 2",
+    "hours": 8
+   },
+   {
+    "week": 11,
+    "topic": "Gradient & Optimisation",
+    "homework": "Gradient descent lab",
+    "due": "Ex 9",
+    "hours": 9
+   },
+   {
+    "week": 12,
+    "topic": "Multiple Integrals",
+    "homework": "Exercise 10",
+    "due": "Lab report",
+    "hours": 7
+   },
+   {
+    "week": 13,
+    "topic": "Vector Calculus",
+    "homework": "Exercise 11",
+    "due": "Ex 10",
+    "hours": 6
+   },
+   {
+    "week": 14,
+    "topic": "Revision",
+    "homework": "Past papers",
+    "due": "Ex 11",
+    "hours": 6
+   }
+  ],
+  "enrolled_students": 90,
+  "teaching_staff": 4,
+  "holiday_weeks": []
+ }
+]

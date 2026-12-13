@@ -1,0 +1,12 @@
+# Local-only files never uploaded by `vercel` CLI deploys (git deploys already skip .gitignore'd files).
+src/backend/.venv
+src/backend/data
+src/backend/.pytest_cache
+src/frontend/node_modules
+src/frontend/dist
+**/__pycache__
+**/.DS_Store
+.env*
+# Internal notes and the screenshot with a real student record: never uploaded by CLI deploys.
+CLAUDE.md
+references/inquiry-details-panel-template.png
