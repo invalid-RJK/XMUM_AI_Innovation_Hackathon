@@ -1,4 +1,4 @@
-# Lecture Assist (LA soft)
+# MomosaAI
 
 Collects anonymous workload feedback from students and lecturers, detects overloaded weeks, and **proposes** a rebalanced syllabus. People approve every change (lecturer -> head of department -> registrar); the agent never applies anything by itself.
 
