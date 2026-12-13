@@ -28,12 +28,3 @@ Claude then reads uploaded syllabi, drafts each survey's context questions (an a
 | Lecturer | Answer open lecturer surveys (once each, anonymously); review proposals at the lecturer stage |
 | Student (no account) | Answer open student surveys, anonymously |
 
-## Deploying to Vercel (not done yet)
-`vercel.json` is ready (frontend and API services, SPA fallback, daily cron); the Vercel project is not set up yet.
-1. Create a Vercel project from this repository (Root Directory: the repository root).
-2. Add Neon Postgres (Marketplace) and a **private** Vercel Blob store.
-3. Set env vars: `DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`, `LA_SECRET_KEY` (random, 32+ chars), `CRON_SECRET`, `LA_PUBLIC_APP_URL`, and `ANTHROPIC_API_KEY` to turn on Claude.
-4. Seed the database once: `DATABASE_URL=... python -m app.seed` (prints strong staff passwords; `--rotate-passwords` to change them).
-5. A daily Vercel Cron calls `/api/cron/close-expired`; deadlines are also closed whenever the app is used.
-
-Uploads are limited to 4 MB (Vercel's request limit is 4.5 MB).
