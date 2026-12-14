@@ -2,6 +2,8 @@
 
 Collects anonymous workload feedback from students and lecturers, detects overloaded weeks, and **proposes** a rebalanced syllabus. People approve every change (lecturer -> head of department -> registrar); the agent never applies anything by itself.
 
+**Live:** https://momosaai.vercel.app (students open https://momosaai.vercel.app/surveys)
+
 ## Run locally
 ```
 cd src/backend && python3 -m venv .venv && ./.venv/bin/pip install -r requirements-dev.txt

@@ -44,9 +44,20 @@ def create_tables() -> None:
     _add_unique_indexes()
 
 
+_MIGRATION_LOCK = 72_401_015  # any fixed number: one Postgres advisory lock for the startup migration
+
+
+def _lock_migration(conn) -> None:
+    """Several serverless instances can start at once: on Postgres only one migrates at a time
+    (the lock lasts until the transaction ends). SQLite runs one local process, so needs none."""
+    if not settings.is_sqlite:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _MIGRATION_LOCK})
+
+
 def _add_unique_indexes() -> None:
     """Guarantees that concurrent requests cannot break (added after the first release, so done here)."""
     with engine.begin() as conn:
+        _lock_migration(conn)
         conn.execute(text("DELETE FROM lecturerparticipation WHERE id NOT IN "
                           "(SELECT MIN(id) FROM lecturerparticipation GROUP BY inquiry_id, member_hash)"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_lecturer_once "
@@ -54,9 +65,10 @@ def _add_unique_indexes() -> None:
 
 
 def _add_missing_columns() -> None:
-    inspector = inspect(engine)
     added: set[tuple[str, str]] = set()
     with engine.begin() as conn:
+        _lock_migration(conn)
+        inspector = inspect(conn)  # read after taking the lock, so another instance's columns are seen
         for table, column, ddl in _ADDED_COLUMNS:
             existing = {c["name"] for c in inspector.get_columns(table)}
             if column in existing:
