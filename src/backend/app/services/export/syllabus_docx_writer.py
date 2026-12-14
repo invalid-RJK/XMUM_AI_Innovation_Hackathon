@@ -1,8 +1,9 @@
 """Step 8 (DOCX): produce the syllabus in its ORIGINAL format.
 
 - If the course was ingested from a .docx, the original file is edited in place:
-  only schedule rows that differ from the original plan are rewritten, keeping
-  the document's own styles, headers and layout.
+  schedule rows are rewritten in the cell's own paragraph style (topic plus the
+  assessments held that week; homework and due lines are dropped), and the class
+  timing and assessment schedule are added at the end. Headers and layout are kept.
 - Otherwise a document in the layout of references/syllabus-document-template.png
   is generated.
 Non-approved proposals get a visible "DRAFT" banner.
@@ -20,6 +21,7 @@ from docx.shared import Pt, RGBColor
 from docx.table import Table
 
 from app.models import Course
+from app.services.export.syllabus_content import assessment_rows, class_line, week_lines
 from app.services.storage.file_storage import get_storage
 
 BLUE = RGBColor(0x4A, 0x6F, 0xA5)
@@ -46,13 +48,11 @@ def _edit_original(original: bytes, document: dict[str, Any], course: Course):
     if not doc.tables:
         return _render_template(document)
     table = max(doc.tables, key=lambda t: len(t.rows))
-    week_rows = _week_rows(table)
-    original = {w["week"]: w for w in course.plan}
-    for row, week in zip(week_rows, document["weeks"]):
-        orig = original.get(week["week"], {})
-        if (week["topic"], week["homework"], week["due"]) == (orig.get("topic"), orig.get("homework", ""), orig.get("due", "")):
-            continue  # untouched rows keep their exact original text
-        _rewrite_cell(row.cells[-1], _week_lines(week))
+    for row, week in zip(_week_rows(table), document["weeks"]):
+        lines = week_lines(week, document)
+        if [p.text.strip() for p in row.cells[-1].paragraphs if p.text.strip()] != lines:
+            _rewrite_cell(row.cells[-1], lines)
+    _append_assessment_section(doc, document)
     return doc
 
 
@@ -94,15 +94,6 @@ def _set_paragraph_text(paragraph, text: str) -> None:
         run._element.getparent().remove(run._element)
 
 
-def _week_lines(week: dict[str, Any]) -> list[str]:
-    lines = [week["topic"]]
-    if week.get("homework"):
-        lines.append(f"Homework: {week['homework']}")
-    if week.get("due"):
-        lines.append(f"Due: {week['due']}")
-    return lines
-
-
 # ---------------- template rendering ----------------
 def _render_template(document: dict[str, Any]):
     doc = Document()
@@ -116,7 +107,9 @@ def _render_template(document: dict[str, Any]):
     _border(title, "top", 12)
     _border(title, "bottom", 18)
 
-    for line in (document.get("location", ""), f"Intake {document['intake']}"):
+    for line in (document.get("location", ""), f"Intake {document['intake']}", class_line(document)):
+        if not line:
+            continue
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         _run(p, line, size=14, color=BLUE, bold=True, font="Verdana")
@@ -134,7 +127,29 @@ def _render_template(document: dict[str, Any]):
         doc.add_paragraph(t)
     _heading(doc, "Schedule of Topics")
 
-    rows = [(w["date"], _week_lines(w)) for w in document["weeks"]] + [(document["finalExam"], ["Final Exam"])]
+    rows = [(w["date"], week_lines(w, document)) for w in document["weeks"]]
+    if document.get("finalExam"):
+        rows.append((document["finalExam"], ["Final Exam"]))
+    _schedule_table(doc, rows)
+    if document.get("assessments"):
+        _heading(doc, "Assessment Schedule")
+        _schedule_table(doc, assessment_rows(document))
+    return doc
+
+
+def _append_assessment_section(doc, document: dict[str, Any]) -> None:
+    """Class timing and the assessment schedule, at the end of an uploaded original."""
+    if line := class_line(document):
+        _heading(doc, "Classes")
+        doc.add_paragraph(line)
+    _heading(doc, "Assessment Schedule")
+    _schedule_table(doc, assessment_rows(document))
+
+
+def _schedule_table(doc, rows: list[tuple[str, list[str]]]) -> None:
+    if not rows:
+        doc.add_paragraph("No assessments.")
+        return
     table = doc.add_table(rows=len(rows), cols=2)
     for (label, lines), row in zip(rows, table.rows):
         left, right = row.cells
@@ -148,7 +163,6 @@ def _render_template(document: dict[str, Any]):
         for cell in (left, right):
             _cell_border(cell, "bottom")
         _cell_border(left, "right")
-    return doc
 
 
 def _run(paragraph, text: str, *, size: float | None = None, color: RGBColor | None = None, bold: bool = False, font: str | None = None):

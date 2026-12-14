@@ -30,6 +30,7 @@ from app.models import (
 from app.services.analysis.feedback_analyzer import analyze_feedback
 from app.services.llm.claude_agent import LLMFailed, llm_session
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.proposal.assessment_plan import add_assessment_plan
 from app.services.proposal.claude_proposer import propose_with_claude
 from app.services.proposal.schedule_proposer import ProposalDraft, propose_schedule
 from app.services.survey.question_set_builder import design_question_set, normalize_question_set
@@ -41,7 +42,7 @@ from app.services.trigger.overload_trigger_engine import (
 )
 
 SYSTEM_ACTOR = "system:deadline-watcher"
-log = logging.getLogger("lecture_assist.lifecycle")
+log = logging.getLogger("momosaai.lifecycle")
 
 
 class LifecycleError(Exception):
@@ -193,13 +194,17 @@ def close_inquiry(session: Session, inquiry: Inquiry, actor: str, agent: Any | N
 def draft_schedule(course: Course, intake: str, decisions: list[TriggerDecision], agent: Any | None,
                    reviewer_comments: list[dict[str, str]] | None = None) -> tuple[ProposalDraft, str]:
     """(draft, method). Claude's tool-use proposer when available and the trigger fired; otherwise
-    (or if Claude fails) the rule-based proposer."""
+    (or if Claude fails) the rule-based proposer. Either way the dated assessment plan (scopes, topics,
+    class timing) is then added to the document."""
+    draft, method = None, "rule-based"
     if agent is not None and any(d.fired for d in decisions):
         try:
-            return propose_with_claude(agent, course, intake, decisions, reviewer_comments), "llm"
+            draft, method = propose_with_claude(agent, course, intake, decisions, reviewer_comments), "llm"
         except LLMFailed as e:
             log.warning("Claude proposer failed (%s); using the rule-based proposer.", e)
-    return propose_schedule(course, intake, decisions), "rule-based"
+    draft = draft or propose_schedule(course, intake, decisions)
+    add_assessment_plan(draft.document, course, draft.moves, agent, reviewer_comments)
+    return draft, method
 
 
 def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = None) -> ScheduleProposal:

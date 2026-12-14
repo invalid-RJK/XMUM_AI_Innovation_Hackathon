@@ -38,7 +38,8 @@ class ScheduleProposal(SQLModel, table=True):
     inquiry_id: str = Field(foreign_key="inquiry.id", unique=True, index=True)
     status: ProposalStatus = ProposalStatus.PROPOSED
     revision: int = 1
-    # Syllabus document: courseName, location, intake, purpose, objectives, texts, weeks[], finalExam
+    # Syllabus document: courseName, location, intake, purpose, objectives, texts, classesPerWeek, classMinutes,
+    # weeks[] (topic, date, hours; `due` is kept internally for the balancer), assessments[], finalExam
     document: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     summary: str
     triggered: bool

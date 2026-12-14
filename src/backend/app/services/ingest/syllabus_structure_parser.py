@@ -31,6 +31,13 @@ WEEK_LINE = re.compile(
     re.I,
 )
 FINAL_EXAM = re.compile(r"\bfinal\s+exam", re.I)
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "once": 1, "twice": 2}
+CLASSES_PER_WEEK = re.compile(
+    r"\b(\d|one|two|three|four|five)\s+(?:[\w-]+\s+)?(?:classes|lectures|sessions|meetings|lessons)\s+(?:per|a|each|every|/)\s*week"
+    r"|\b(once|twice)\s+(?:a|per|each)\s+week", re.I)
+CLASS_MINUTES = re.compile(r"\b(\d{2,3})\s*(?:-\s*)?(?:minutes|minute|mins|min)\b", re.I)
+CLASS_HOURS = re.compile(
+    r"\b(\d(?:\.\d+)?)\s*(?:-\s*)?(?:h|hr|hrs|hour|hours)\s+(?:per|each|every|/)\s*(?:class|lecture|session|meeting|lesson)", re.I)
 
 
 @dataclass
@@ -45,6 +52,8 @@ class ParsedSyllabus:
     texts: list[str] = field(default_factory=list)
     plan: list[dict[str, Any]] = field(default_factory=list)
     final_exam_label: str = ""
+    classes_per_week: int | None = None  # None: not stated in the document
+    class_minutes: int | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -74,6 +83,7 @@ def parse_syllabus(doc: ExtractedDocument, filename: str = "") -> ParsedSyllabus
     full = "\n".join(lines)
     if m := CREDITS.search(full):
         result.credits = max(1, round(float(m.group(1))))
+    result.classes_per_week, result.class_minutes = parse_class_timing(full)
 
     if not result.code:
         result.warnings.append("No course code found. Enter it before saving.")
@@ -84,6 +94,22 @@ def parse_syllabus(doc: ExtractedDocument, filename: str = "") -> ParsedSyllabus
     if result.plan:
         result.warnings.append("Weekly workload hours were estimated from homework and due items. Review them.")
     return result
+
+
+def parse_class_timing(text: str) -> tuple[int | None, int | None]:
+    """("2 lectures per week", "90 minutes each") -> (2, 90). None where the text says nothing usable."""
+    classes = minutes = None
+    if m := CLASSES_PER_WEEK.search(text):
+        word = (m.group(1) or m.group(2)).lower()
+        n = int(word) if word.isdigit() else _NUMBER_WORDS[word]
+        classes = n if 1 <= n <= 7 else None
+    if m := CLASS_HOURS.search(text):
+        minutes = round(float(m.group(1)) * 60)
+    elif m := CLASS_MINUTES.search(text):
+        minutes = int(m.group(1))
+    if minutes is not None and not 15 <= minutes <= 480:
+        minutes = None
+    return classes, minutes
 
 
 # ---------------- helpers ----------------

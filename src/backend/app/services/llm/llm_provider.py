@@ -15,7 +15,7 @@ from functools import lru_cache
 from app.core.config import settings
 from app.services.llm.claude_agent import ClaudeAgent
 
-log = logging.getLogger("lecture_assist.llm")
+log = logging.getLogger("momosaai.llm")
 
 
 def llm_status() -> dict[str, str | bool]:

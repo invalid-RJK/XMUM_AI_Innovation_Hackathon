@@ -49,6 +49,8 @@ class CourseUpsertIn(CamelModel):
     location: str = ""
     credits: int = Field(default=3, ge=1, le=20)
     total_hours: int = Field(default=42, ge=1, le=400)
+    classes_per_week: int = Field(default=2, ge=1, le=7)
+    class_minutes: int = Field(default=90, ge=15, le=480)
     purpose: str = ""
     objectives: list[str] = []
     texts: list[str] = []
@@ -87,9 +89,18 @@ class DocumentWeekPatch(CamelModel):
     id: str
     date: str | None = None
     topic: str | None = None
-    homework: str | None = None
-    due: str | None = None
     hours: float | None = Field(default=None, ge=0, le=200, allow_inf_nan=False)
+
+
+class AssessmentPatch(CamelModel):
+    """An assessment of the proposal: its week (moves it), date and details. Name and kind are fixed."""
+
+    id: str
+    week: int | None = Field(default=None, ge=1, le=60)
+    date: str | None = Field(default=None, max_length=40)
+    scope: list[str] | None = Field(default=None, max_length=60)
+    topics: list[str] | None = Field(default=None, max_length=10)
+    details: str | None = Field(default=None, max_length=2000)
 
 
 class DocumentPatch(CamelModel):
@@ -101,7 +112,10 @@ class DocumentPatch(CamelModel):
     objectives: list[str] | None = None
     texts: list[str] | None = None
     final_exam: str | None = None
+    classes_per_week: int | None = Field(default=None, ge=1, le=7)
+    class_minutes: int | None = Field(default=None, ge=15, le=480)
     weeks: list[DocumentWeekPatch] = []
+    assessments: list[AssessmentPatch] = []
 
 
 class ProposalDocumentIn(CamelModel):

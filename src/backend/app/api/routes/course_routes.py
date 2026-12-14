@@ -18,6 +18,7 @@ from app.services.ingest.document_text_extractor import UnsupportedDocumentError
 from app.services.ingest.llm_syllabus_extractor import extract_syllabus
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.proposal.assessment_plan import default_class_minutes
 from app.services.storage.file_storage import get_storage
 
 router = APIRouter(prefix="/api", tags=["courses"])
@@ -84,6 +85,8 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
             "location": parsed.location,
             "credits": parsed.credits,
             "totalHours": parsed.credits * 14,
+            "classesPerWeek": parsed.classes_per_week or 2,
+            "classMinutes": parsed.class_minutes or default_class_minutes(parsed.credits, parsed.classes_per_week or 2),
             "purpose": parsed.purpose,
             "objectives": parsed.objectives,
             "texts": parsed.texts,

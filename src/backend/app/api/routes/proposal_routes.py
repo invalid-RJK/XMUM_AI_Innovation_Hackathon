@@ -29,12 +29,15 @@ from app.services.export.syllabus_pdf_writer import build_pdf
 from app.services.lifecycle.inquiry_lifecycle import draft_schedule, evaluate_inquiry
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.proposal.assessment_plan import FINAL_EXAM_ID, ensure_assessment_plan, mark_changed, move_assessment
+from app.services.proposal.schedule_constraint_validator import split_due
+from app.services.proposal.schedule_proposer import ITEM_HOURS
 from app.services.workflow.approval_workflow import WorkflowError, apply_transition, can_edit, can_view
 
 router = APIRouter(prefix="/api/proposals", tags=["proposals"])
 
-EDITABLE_DOC_FIELDS = ("courseName", "location", "purpose", "objectives", "texts", "finalExam")
-EDITABLE_WEEK_FIELDS = ("date", "topic", "homework", "due", "hours")
+EDITABLE_DOC_FIELDS = ("courseName", "location", "purpose", "objectives", "texts", "classesPerWeek", "classMinutes")
+EDITABLE_WEEK_FIELDS = ("date", "topic", "hours")
 
 
 def _get(session: Session, proposal_id: str, user: StaffUser) -> ScheduleProposal:
@@ -78,12 +81,14 @@ def edit_document(proposal_id: str, body: ProposalDocumentIn, session: Session =
     proposal = _get(session, proposal_id, user)
     if not can_edit(proposal.status, user.role):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can edit, and only before review or after a revision request.")
-    document = _merge_document(proposal.document, body.document)
+    course = session.get(Course, session.get(Inquiry, proposal.inquiry_id).course_code)
+    document = _merge_document(ensure_assessment_plan(proposal.document, course), body.document)
     proposal.document = document
     proposal.updated_at = now_iso()
     session.add(proposal)
     record_audit(session, entity="proposal", entity_id=proposal.id, action="edited", actor=user.email,
-                 detail={"changedWeeks": [w["week"] for w in document["weeks"] if w["changed"]]})
+                 detail={"changedWeeks": [w["week"] for w in document["weeks"] if w["changed"]],
+                         "movedAssessments": [a["name"] for a in document["assessments"] if a["week"] != a["originalWeek"]]})
     session.commit()
     return proposal_json(session, proposal, user)
 
@@ -185,11 +190,12 @@ def export(proposal_id: str, format: Literal["docx", "pdf"] = Query(...), sessio
     course = session.get(Course, inquiry.course_code)
     approved = proposal.status == ProposalStatus.APPROVED
     base = f"{course.code}_{inquiry.intake.replace('/', '-')}_syllabus{'' if approved else '_DRAFT'}"
+    document = ensure_assessment_plan(proposal.document, course)
     if format == "docx":
-        content = build_docx(proposal.document, course, approved=approved, status=proposal.status.value)
+        content = build_docx(document, course, approved=approved, status=proposal.status.value)
         media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     else:
-        content = build_pdf(proposal.document, approved=approved, status=proposal.status.value)
+        content = build_pdf(document, approved=approved, status=proposal.status.value)
         media = "application/pdf"
     record_audit(session, entity="proposal", entity_id=proposal.id, action=f"exported_{format}", actor=user.email)
     session.commit()
@@ -210,9 +216,20 @@ def audit_trail(proposal_id: str, session: Session = Depends(get_session), user:
     return [{"entity": r.entity, "action": r.action, "actor": r.actor, "detail": r.detail, "createdAt": r.created_at} for r in rows]
 
 
+def _week_changed(w: dict[str, Any]) -> bool:
+    due = sorted(x.lower() for x in split_due(w.get("due", "")))
+    return due != sorted(x.lower() for x in split_due(w.get("originalDue", ""))) or w["hours"] != w["originalHours"]
+
+
+def _clean_lines(values: list[str], max_len: int) -> list[str]:
+    return [v.strip()[:max_len] for v in values if v.strip()]
+
+
 def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, Any]:
-    """Accept only editable fields; recompute `changed` per week against the original."""
-    incoming = patch.model_dump(by_alias=True, exclude_none=True, exclude={"weeks"})
+    """Accept only editable fields; recompute `changed` per week and per assessment against the original.
+    Moving an assessment to another week moves it in the week plan too (with up to ITEM_HOURS of workload),
+    so the constraint check and the workload chart follow the edit."""
+    incoming = patch.model_dump(by_alias=True, exclude_none=True, exclude={"weeks", "assessments"})
     doc = dict(current)
     for key in EDITABLE_DOC_FIELDS:
         if key in incoming:
@@ -224,11 +241,55 @@ def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, 
     weeks = []
     for week in current["weeks"]:
         w = dict(week)
+        w.pop("homework", None)
         changes = incoming_weeks.get(w["id"], {})
         for key in EDITABLE_WEEK_FIELDS:
             if key in changes:
                 w[key] = changes[key] if key == "hours" else changes[key].strip()
-        w["changed"] = w["due"] != w["originalDue"] or w["hours"] != w["originalHours"]
         weeks.append(w)
-    doc["weeks"] = weeks
+
+    assessments = [dict(a) for a in current["assessments"]]
+    by_id = {a["id"]: a for a in assessments}
+    for change in patch.assessments:
+        a = by_id.get(change.id)
+        if not a:
+            continue
+        old_date = a["date"]
+        if change.week is not None and a["kind"] != "final_exam" and change.week != a["week"]:
+            if not 1 <= change.week <= len(weeks):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Week {change.week} is not in this syllabus.")
+            _move_in_plan(weeks, a["name"], a["week"], change.week)
+            move_assessment(a, change.week, doc["intake"], int(doc.get("classesPerWeek") or 2))
+        if change.date is not None and change.date.strip() and change.date.strip() != old_date:
+            a["date"] = change.date.strip()  # an explicit date wins over the recomputed one
+        if change.scope is not None:
+            a["scope"] = _clean_lines(change.scope, 300)
+        if change.topics is not None:
+            a["topics"] = _clean_lines(change.topics, 300)
+        if change.details is not None:
+            a["details"] = change.details.strip()
+        mark_changed(a)
+    legacy_date = incoming.get("finalExam", "").strip()
+    if legacy_date and legacy_date != current.get("finalExam") and FINAL_EXAM_ID in by_id:
+        by_id[FINAL_EXAM_ID]["date"] = legacy_date  # older clients edit the date here
+        mark_changed(by_id[FINAL_EXAM_ID])
+    if FINAL_EXAM_ID in by_id:
+        doc["finalExam"] = by_id[FINAL_EXAM_ID]["date"]
+    for w in weeks:
+        w["changed"] = _week_changed(w)
+    doc["weeks"], doc["assessments"] = weeks, assessments
     return doc
+
+
+def _move_in_plan(weeks: list[dict[str, Any]], name: str, from_week: int, to_week: int) -> None:
+    src, dst = weeks[from_week - 1], weeks[to_week - 1]
+    items = split_due(src.get("due", ""))
+    match = next((i for i in items if i.lower() == name.lower()), None)
+    if match is None:
+        return
+    items.remove(match)
+    src["due"] = " + ".join(items)
+    dst["due"] = f"{dst['due']} + {match}" if dst.get("due") else match
+    hours = min(ITEM_HOURS, max(0.0, float(src["hours"]) - 1))
+    src["hours"] = round(float(src["hours"]) - hours, 1)
+    dst["hours"] = round(float(dst["hours"]) + hours, 1)

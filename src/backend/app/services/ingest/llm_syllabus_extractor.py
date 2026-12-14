@@ -29,6 +29,8 @@ Rules:
 - A row that only holds the final exam (no topic of its own and no homework, usually in the exam period after
   the last teaching week) is NOT a teaching week: leave it out of weeks and put its date or label in final_exam.
 - hours: the estimated student workload for that week in hours, only if the document states it; otherwise null.
+- classes_per_week / class_minutes: how many class meetings a week and how long each is in minutes, only if the
+  document states it (e.g. "two 90-minute lectures a week" -> 2 and 90); otherwise null.
 - final_exam: the final exam date (as written, e.g. "21 Dec 2026") or label if given.
 - notes: short warnings for the reviewer about anything ambiguous (e.g. a week you could not place)."""
 SYSTEM += UNTRUSTED_DATA_RULE
@@ -48,6 +50,8 @@ class SyllabusExtraction(BaseModel):
     location: str = ""
     semester_line: str = ""
     credits: int | None = None
+    classes_per_week: int | None = None
+    class_minutes: int | None = None
     purpose: str = ""
     objectives: list[str] = Field(default_factory=list)
     texts: list[str] = Field(default_factory=list)
@@ -92,6 +96,8 @@ def to_parsed(x: SyllabusExtraction) -> ParsedSyllabus:
     out.code = code if CODE.match(code) else ""
     out.name, out.location, out.semester_line = _text(x.name, 200), _text(x.location, 200), _text(x.semester_line, 200)
     out.credits = x.credits if x.credits and 1 <= x.credits <= 20 else 3
+    out.classes_per_week = x.classes_per_week if x.classes_per_week and 1 <= x.classes_per_week <= 7 else None
+    out.class_minutes = x.class_minutes if x.class_minutes and 15 <= x.class_minutes <= 480 else None
     out.purpose = _text(x.purpose)
     out.objectives = [_text(o, 500) for o in x.objectives if o.strip()][:20]
     out.texts = [_text(t, 500) for t in x.texts if t.strip()][:20]

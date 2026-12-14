@@ -8,6 +8,8 @@ from typing import Any
 
 from fpdf import FPDF
 
+from app.services.export.syllabus_content import assessment_rows, class_line, week_lines
+
 BLUE = (74, 111, 165)
 HEADING = (79, 97, 145)
 DATE_FILL = (239, 239, 239)
@@ -46,7 +48,7 @@ def build_pdf(document: dict[str, Any], *, approved: bool, status: str) -> bytes
     pdf.set_y(y + 16)
 
     pdf.set_font("Helvetica", "B", 13)
-    for line in (document.get("location", ""), f"Intake {document['intake']}"):
+    for line in (document.get("location", ""), f"Intake {document['intake']}", class_line(document)):
         if line:
             pdf.cell(width, 20, _latin1(line), align="C", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(10)
@@ -75,14 +77,24 @@ def build_pdf(document: dict[str, Any], *, approved: bool, status: str) -> bytes
         body(t)
     heading("Schedule of Topics")
     pdf.ln(4)
+    rows = [(w["date"], week_lines(w, document)) for w in document["weeks"]]
+    if document.get("finalExam"):
+        rows.append((document["finalExam"], ["Final Exam"]))
+    _table(pdf, rows, width)
+    if document.get("assessments"):
+        heading("Assessment Schedule")
+        pdf.ln(4)
+        _table(pdf, assessment_rows(document), width)
+    return bytes(pdf.output())
 
-    rows = [(w["date"], _lines(w)) for w in document["weeks"]] + [(document["finalExam"], ["Final Exam"])]
+
+def _table(pdf: FPDF, rows: list[tuple[str, list[str]]], width: float) -> None:
     left_w = 110
     pdf.set_line_width(0.6)
     for label, lines in rows:
         text = _latin1("\n".join(lines))
         pdf.set_font("Times", "", 10.5)
-        height = max(pdf.multi_cell(width - left_w - 12, 13, text, dry_run=True, output="HEIGHT"), 20) + 12
+        height = max(pdf.multi_cell(width - left_w - 12, 13, text, align="L", dry_run=True, output="HEIGHT"), 20) + 12
         if pdf.get_y() + height > pdf.h - 48:
             pdf.add_page()
         x, y = 48, pdf.get_y()
@@ -94,18 +106,7 @@ def build_pdf(document: dict[str, Any], *, approved: bool, status: str) -> bytes
         pdf.cell(left_w - 12, 13, _latin1(label))
         pdf.set_xy(x + left_w + 6, y + 6)
         pdf.set_font("Times", "", 10.5)
-        pdf.multi_cell(width - left_w - 12, 13, text)
+        pdf.multi_cell(width - left_w - 12, 13, text, align="L")
         pdf.line(x, y + height, x + width, y + height)
         pdf.line(x + left_w, y, x + left_w, y + height)
         pdf.set_y(y + height)
-
-    return bytes(pdf.output())
-
-
-def _lines(week: dict[str, Any]) -> list[str]:
-    lines = [week["topic"]]
-    if week.get("homework"):
-        lines.append(f"Homework: {week['homework']}")
-    if week.get("due"):
-        lines.append(f"Due: {week['due']}")
-    return lines

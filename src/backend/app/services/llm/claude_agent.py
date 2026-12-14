@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.core.time_utils import now_iso
 from app.models import LlmCall
 
-log = logging.getLogger("lecture_assist.llm")
+log = logging.getLogger("momosaai.llm")
 T = TypeVar("T", bound=BaseModel)
 
 # Server-side refusal fallback: on a policy decline the API re-runs the request on a suitable model.

@@ -8,6 +8,7 @@ from app.services.export.syllabus_docx_writer import build_docx
 from app.services.export.syllabus_pdf_writer import build_pdf
 from app.services.ingest.document_text_extractor import extract_document
 from app.services.ingest.syllabus_structure_parser import parse_syllabus
+from app.services.proposal.assessment_plan import add_assessment_plan
 from app.services.proposal.schedule_proposer import base_document
 from app.services.storage.file_storage import LocalFileStorage, StorageError, get_storage
 
@@ -22,6 +23,7 @@ def _check_parsed(parsed):
     assert parsed.plan[5]["hours"] > parsed.plan[6]["hours"]
     assert parsed.objectives == SAMPLE["objectives"]
     assert parsed.final_exam_label == "21 Dec 2026"
+    assert (parsed.classes_per_week, parsed.class_minutes) == (2, 90)
 
 
 def test_parse_docx(tmp_path: Path):
@@ -35,7 +37,7 @@ def test_parse_pdf(tmp_path: Path):
     _check_parsed(parsed)
 
 
-def test_docx_export_edits_only_changed_rows_in_original(tmp_path: Path, catalog_course):
+def test_docx_export_edits_the_original_in_place(tmp_path: Path, catalog_course):
     source = write_sample_docx(tmp_path / "orig.docx")
     parsed = parse_syllabus(extract_document(source.read_bytes(), ".docx"))
     course = catalog_course("SOF106")
@@ -46,22 +48,34 @@ def test_docx_export_edits_only_changed_rows_in_original(tmp_path: Path, catalog
     document = base_document(course, "2026/09")
     document["weeks"][5]["due"] = "Lab 4 + Midterm exam"
     document["weeks"][6]["due"] = "Assignment 2"
+    add_assessment_plan(document, course, [{"item": "Assignment 2", "fromWeek": 6, "toWeek": 7}])
 
     out = Document(io.BytesIO(build_docx(document, course, approved=True, status="APPROVED")))
+    original = Document(str(source)).tables[0]
     table = out.tables[0]
-    assert table.rows[5].cells[1].text.splitlines()[-1] == "Due: Lab 4 + Midterm exam"
-    assert table.rows[6].cells[1].text.splitlines()[-1] == "Due: Assignment 2"
-    # untouched rows keep the original wording exactly
-    assert table.rows[1].cells[1].text == Document(str(source)).tables[0].rows[1].cells[1].text
+    assert table.rows[5].cells[1].text.splitlines() == [
+        "Balanced Trees", "Assignment: Lab 4 (16 Oct 2026)", "Midterm: Midterm exam (14 Oct 2026)"]
+    assert table.rows[6].cells[1].text.splitlines() == ["Heaps and Priority Queues", "Assignment: Assignment 2 (23 Oct 2026)"]
+    assert table.rows[0].cells[1].text == "Overview of Topic: Algorithm Analysis"  # homework line dropped
+    # the cell keeps the original paragraph style
+    assert table.rows[5].cells[1].paragraphs[1].style.name == original.rows[5].cells[1].paragraphs[1].style.name
     assert out.paragraphs[0].text.startswith("CSC201")  # original header kept, no draft banner
+    texts = [p.text for p in out.paragraphs]
+    assert "Assessment Schedule" in texts and "2 classes per week, 90 minutes each" in texts
+    schedule = out.tables[-1]
+    assert len(schedule.rows) == len(document["assessments"])
+    assert schedule.rows[-1].cells[1].text.startswith("Final Exam\nScope: Week 2:")
 
 
 def test_draft_banner_and_template_render(catalog_course):
     course = catalog_course("SOF106")
     document = base_document(course, "2026/09")
+    add_assessment_plan(document, course, [])
     out = Document(io.BytesIO(build_docx(document, course, approved=False, status="DEPT_REVIEW")))
     assert out.paragraphs[0].text.startswith("DRAFT")
     assert len(out.tables[0].rows) == 15  # 14 weeks + final exam
+    assert len(out.tables[1].rows) == 11  # 10 deliverables + final exam
+    assert "2 classes per week, 90 minutes each" in [p.text for p in out.paragraphs]
     pdf = build_pdf(document, approved=False, status="DEPT_REVIEW")
     assert pdf.startswith(b"%PDF") and len(pdf) > 2000
 

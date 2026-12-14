@@ -31,6 +31,8 @@ _ADDED_COLUMNS = [
     ("inquiry", "questions_source", "VARCHAR"),
     ("inquiry", "questions_approved_at", "VARCHAR"),
     ("inquiry", "questions_approved_by", "VARCHAR"),
+    ("course", "classes_per_week", "INTEGER NOT NULL DEFAULT 2"),
+    ("course", "class_minutes", "INTEGER NOT NULL DEFAULT 90"),
 ]
 
 
