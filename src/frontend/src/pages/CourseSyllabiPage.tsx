@@ -60,6 +60,9 @@ export default function CourseSyllabiPage() {
               <Fact label="STUDENTS" value={c.enrolledStudents} />
               <Fact label="STAFF" value={c.teachingStaff} icon={<Users className="size-3" />} />
             </dl>
+            <p className="mt-3 text-center text-xs text-slate-500">
+              {c.classesPerWeek} class{c.classesPerWeek === 1 ? "" : "es"} a week · {c.classMinutes} min each
+            </p>
           </article>
         ))}
       </div>

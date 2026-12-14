@@ -1,13 +1,33 @@
 """Request bodies. JSON uses camelCase to match the TypeScript frontend."""
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
+
+
+# Characters that XML (DOCX export) and Postgres cannot store.
+_UNSTORABLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _storable(value: Any) -> Any:
+    if isinstance(value, str):
+        return _UNSTORABLE.sub("", value)
+    if isinstance(value, list):
+        return [_storable(v) for v in value]
+    if isinstance(value, dict):
+        return {_storable(k): _storable(v) for k, v in value.items()}
+    return value
 
 
 class CamelModel(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unstorable_characters(cls, data: Any) -> Any:
+        return _storable(data)
 
 
 class LoginIn(CamelModel):
@@ -29,6 +49,8 @@ class CourseUpsertIn(CamelModel):
     location: str = ""
     credits: int = Field(default=3, ge=1, le=20)
     total_hours: int = Field(default=42, ge=1, le=400)
+    classes_per_week: int = Field(default=2, ge=1, le=7)
+    class_minutes: int = Field(default=90, ge=15, le=480)
     purpose: str = ""
     objectives: list[str] = []
     texts: list[str] = []
@@ -41,7 +63,7 @@ class CourseUpsertIn(CamelModel):
 
 class InquiryCreateIn(CamelModel):
     course_codes: list[str] = Field(min_length=1)
-    intake: str = Field(pattern=r"^\d{4}/\d{2}$")
+    intake: str = Field(pattern=r"^20\d{2}/(0[1-9]|1[0-2])$")
     audiences: list[Literal["student", "lecturer"]] = Field(min_length=1)
 
 
@@ -63,8 +85,41 @@ class SurveySubmitIn(CamelModel):
     answers: dict[str, Any]
 
 
+class DocumentWeekPatch(CamelModel):
+    id: str
+    date: str | None = None
+    topic: str | None = None
+    hours: float | None = Field(default=None, ge=0, le=200, allow_inf_nan=False)
+
+
+class AssessmentPatch(CamelModel):
+    """An assessment of the proposal: its week (moves it), date and details. Name and kind are fixed."""
+
+    id: str
+    week: int | None = Field(default=None, ge=1, le=60)
+    date: str | None = Field(default=None, max_length=40)
+    scope: list[str] | None = Field(default=None, max_length=60)
+    topics: list[str] | None = Field(default=None, max_length=10)
+    details: str | None = Field(default=None, max_length=2000)
+
+
+class DocumentPatch(CamelModel):
+    """The editable part of a syllabus document; other fields the editor sends back are ignored."""
+
+    course_name: str | None = None
+    location: str | None = None
+    purpose: str | None = None
+    objectives: list[str] | None = None
+    texts: list[str] | None = None
+    final_exam: str | None = None
+    classes_per_week: int | None = Field(default=None, ge=1, le=7)
+    class_minutes: int | None = Field(default=None, ge=15, le=480)
+    weeks: list[DocumentWeekPatch] = []
+    assessments: list[AssessmentPatch] = []
+
+
 class ProposalDocumentIn(CamelModel):
-    document: dict[str, Any]
+    document: DocumentPatch
 
 
 class ProposalActionIn(CamelModel):

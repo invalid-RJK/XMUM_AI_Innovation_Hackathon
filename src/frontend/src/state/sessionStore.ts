@@ -8,7 +8,7 @@ interface Session {
   user: StaffUser;
 }
 
-const STORAGE_KEY = "lecture-assist.session.v3";
+const STORAGE_KEY = "momosaai.session.v1";
 const listeners = new Set<() => void>();
 
 function load(): Session | null {

@@ -12,12 +12,13 @@ from app.api.serializers import course_json
 from app.core.audit import record_audit
 from app.core.database import get_session
 from app.core.time_utils import now_iso
-from app.models import Course, StaffUser
+from app.models import Course, Inquiry, InquiryStatus, ProposalStatus, ScheduleProposal, StaffUser
 from app.schemas.api_inputs import CourseUpsertIn
 from app.services.ingest.document_text_extractor import UnsupportedDocumentError, extract_document
 from app.services.ingest.llm_syllabus_extractor import extract_syllabus
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.proposal.assessment_plan import default_class_minutes
 from app.services.storage.file_storage import get_storage
 
 router = APIRouter(prefix="/api", tags=["courses"])
@@ -84,6 +85,8 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
             "location": parsed.location,
             "credits": parsed.credits,
             "totalHours": parsed.credits * 14,
+            "classesPerWeek": parsed.classes_per_week or 2,
+            "classMinutes": parsed.class_minutes or default_class_minutes(parsed.credits, parsed.classes_per_week or 2),
             "purpose": parsed.purpose,
             "objectives": parsed.objectives,
             "texts": parsed.texts,
@@ -95,12 +98,28 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
     }
 
 
+def _require_not_in_use(session: Session, code: str) -> None:
+    """Survey questions, the running survey and undecided proposals are built on the course's week plan,
+    so it must not change under them."""
+    inquiries = session.exec(select(Inquiry).where(Inquiry.course_code == code)).all()
+    if any(i.status != InquiryStatus.CLOSED for i in inquiries):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"{code} has a planned or ongoing inquiry. Close or delete it before replacing the syllabus.")
+    decided = (ProposalStatus.APPROVED, ProposalStatus.REJECTED)
+    ids = [i.id for i in inquiries]
+    if ids and session.exec(select(ScheduleProposal).where(ScheduleProposal.inquiry_id.in_(ids),
+                                                          ScheduleProposal.status.not_in(decided))).first():
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"{code} has a proposal still under review. Approve or reject it before replacing the syllabus.")
+
+
 @router.post("/courses")
 def upsert_course(body: CourseUpsertIn, session: Session = Depends(get_session), user: StaffUser = CourseEditors):
     """Create or replace a course from a reviewed (possibly edited) ingest preview."""
     weeks = [w.week for w in body.plan]
     if weeks != list(range(1, len(weeks) + 1)):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Weeks must be numbered 1..N in order.")
+    _require_not_in_use(session, body.code)
     course = session.get(Course, body.code) or Course(code=body.code, name=body.name, created_at=now_iso())
     data = body.model_dump(exclude={"upload_id", "code"})
     data["plan"] = [w.model_dump() for w in body.plan]

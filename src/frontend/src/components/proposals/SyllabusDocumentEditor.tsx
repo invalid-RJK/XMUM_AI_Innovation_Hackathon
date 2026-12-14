@@ -1,5 +1,5 @@
-import { ChevronDown, Plus, Trash2 } from "lucide-react";
-import type { SyllabusDocument, SyllabusWeek } from "../../types/domain";
+import { CalendarClock, ChevronDown, Clock, Plus, Trash2 } from "lucide-react";
+import type { Assessment, AssessmentKind, SyllabusDocument, SyllabusWeek } from "../../types/domain";
 
 type ScheduleView = "proposed" | "original";
 
@@ -15,13 +15,39 @@ interface Props {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+const KIND_LABELS: Record<AssessmentKind, string> = {
+  quiz: "Quiz",
+  midterm: "Midterm",
+  assignment: "Assignment",
+  final_project: "Final project",
+  final_exam: "Final exam",
+  other: "Other",
+};
+const KIND_STYLES: Record<AssessmentKind, string> = {
+  quiz: "bg-sky-50 text-sky-700 ring-sky-200",
+  midterm: "bg-amber-50 text-amber-800 ring-amber-200",
+  assignment: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+  final_project: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  final_exam: "bg-rose-50 text-rose-700 ring-rose-200",
+  other: "bg-slate-100 text-slate-600 ring-slate-200",
+};
+
 /**
  * The syllabus itself: structure from syllabus-document-template.png, visuals
  * from the dashboard design system. Read-only or inline-editable.
  */
 export default function SyllabusDocumentEditor({ document: s, editing, view, onViewChange, expandedWeek, onExpand, onChange }: Props) {
   const changedCount = s.weeks.filter((w) => w.changed).length;
+  const assessments = s.assessments ?? [];
   const patchWeek = (id: string, p: Partial<SyllabusWeek>) => onChange({ weeks: s.weeks.map((w) => (w.id === id ? { ...w, ...p } : w)) });
+  const patchAssessment = (id: string, p: Partial<Assessment>) =>
+    onChange({
+      assessments: assessments.map((a) => (a.id === id ? { ...a, ...p } : a)),
+      ...(id === "final-exam" && p.date !== undefined ? { finalExam: p.date } : {}),
+    });
+  const original = view === "original" && !editing;
+  const weekOf = (a: Assessment) => (original ? a.originalWeek : a.week);
+  const dateOf = (a: Assessment) => (original ? a.originalDate : a.date);
 
   return (
     <section className={`card overflow-hidden ${editing ? "ring-2 ring-indigo-300" : ""}`}>
@@ -35,6 +61,19 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
           </span>
           <span>
             <span className="text-slate-400">Intake</span> <span className="font-medium">{s.intake}</span>
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="text-slate-400">Classes</span>
+            {editing ? (
+              <span className="flex items-center gap-1">
+                <NumberInput value={s.classesPerWeek} min={1} max={7} onChange={(v) => onChange({ classesPerWeek: v })} label="Classes per week" />
+                <span>per week ×</span>
+                <NumberInput value={s.classMinutes} min={15} max={480} step={15} onChange={(v) => onChange({ classMinutes: v })} label="Minutes per class" />
+                <span>min</span>
+              </span>
+            ) : (
+              <span className="font-medium">{classText(s)}</span>
+            )}
           </span>
           <span>
             <span className="text-slate-400">Code</span>{" "}
@@ -77,7 +116,7 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
 
         <div className="mt-4 space-y-3">
           {s.weeks.map((w) => {
-            const due = view === "original" ? w.originalDue : w.due;
+            const inWeek = assessments.filter((a) => weekOf(a) === w.week);
             const hours = view === "original" ? w.originalHours : w.hours;
             const highlight = view === "proposed" && w.changed;
             const isOpen = expandedWeek === w.id && !editing;
@@ -103,8 +142,14 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1 space-y-1">
                       <Editable editing={editing} value={w.topic} onChange={(v) => patchWeek(w.id, { topic: v })} className="font-semibold" />
-                      <FieldLine label="Homework" editing={editing} value={w.homework} onChange={(v) => patchWeek(w.id, { homework: v })} />
-                      <FieldLine label="Due" editing={editing} value={due} onChange={(v) => patchWeek(w.id, { due: v })} />
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+                          <Clock className="size-3.5" /> {s.classesPerWeek} × {s.classMinutes} min
+                        </span>
+                        {inWeek.map((a) => (
+                          <KindChip key={a.id} kind={a.kind} text={`${a.name} · ${dateOf(a)}`} />
+                        ))}
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {highlight && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-700">Changed</span>}
@@ -131,11 +176,13 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
                       <p>
                         Workload: <b>{w.originalHours}h</b> originally → <b>{w.hours}h</b> proposed.
                       </p>
-                      {w.originalDue !== w.due && (
-                        <p className="mt-1">
-                          Due originally: <i>{w.originalDue || "nothing"}</i>. Due in the proposal: <i>{w.due || "nothing"}</i>.
-                        </p>
-                      )}
+                      {assessments
+                        .filter((a) => a.week !== a.originalWeek && (a.week === w.week || a.originalWeek === w.week))
+                        .map((a) => (
+                          <p key={a.id} className="mt-1">
+                            <i>{a.name}</i> moves from week {a.originalWeek} ({a.originalDate}) to week {a.week} ({a.date}).
+                          </p>
+                        ))}
                       <p className="mt-1">{w.rationale ?? (w.changed ? "Edited by staff." : "No change proposed for this week.")}</p>
                     </div>
                   )}
@@ -147,17 +194,197 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
           <div className="flex overflow-hidden rounded-2xl border border-navy-900 bg-navy-900 text-white">
             <div className="flex w-36 shrink-0 flex-col items-center justify-center border-r border-white/15 px-3 py-4">
               <p className="text-[11px] font-semibold tracking-widest text-white/60">EXAM</p>
-              {editing ? (
-                <Editable editing value={s.finalExam} onChange={(v) => onChange({ finalExam: v })} className="mt-2 text-center text-sm text-slate-900" />
-              ) : (
-                <DateParts date={s.finalExam} light />
-              )}
+              <DateParts date={s.finalExam} light />
             </div>
-            <div className="flex items-center px-5 font-semibold">Final Exam</div>
+            <div className="flex flex-col justify-center px-5 py-4">
+              <p className="font-semibold">Final Exam</p>
+              <p className="text-sm text-white/60">Exam period{editing ? " · edit the date in the assessment schedule below" : ""}</p>
+            </div>
           </div>
         </div>
       </div>
+
+      <AssessmentSchedule
+        assessments={assessments}
+        weeks={s.weeks}
+        editing={editing}
+        original={original}
+        method={s.assessmentMethod}
+        onPatch={patchAssessment}
+      />
     </section>
+  );
+}
+
+function classText(s: SyllabusDocument) {
+  if (!s.classesPerWeek || !s.classMinutes) return "Not set";
+  return `${s.classesPerWeek} class${s.classesPerWeek === 1 ? "" : "es"} a week · ${s.classMinutes} min each`;
+}
+
+function KindChip({ kind, text }: { kind: AssessmentKind; text: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${KIND_STYLES[kind]}`}>
+      <span className="font-semibold">{KIND_LABELS[kind]}</span> {text}
+    </span>
+  );
+}
+
+const KIND_ORDER: AssessmentKind[] = ["quiz", "midterm", "assignment", "final_project", "final_exam", "other"];
+
+/** Dated assessments with their scope, topics and details: quizzes, midterms, assignments, final project, final exam. */
+function AssessmentSchedule({
+  assessments,
+  weeks,
+  editing,
+  original,
+  method,
+  onPatch,
+}: {
+  assessments: Assessment[];
+  weeks: SyllabusWeek[];
+  editing: boolean;
+  original: boolean;
+  method?: "llm" | "rule-based";
+  onPatch: (id: string, p: Partial<Assessment>) => void;
+}) {
+  const week = (a: Assessment) => (original ? a.originalWeek : a.week);
+  const sorted = [...assessments].sort((a, b) => (week(a) ?? 99) - (week(b) ?? 99) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  const counts = KIND_ORDER.map((k) => [k, assessments.filter((a) => a.kind === k).length] as const).filter(([, n]) => n > 0);
+
+  return (
+    <div className="border-t border-slate-200 px-8 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SectionTitle>Assessment Schedule</SectionTitle>
+        <div className="flex flex-wrap gap-1.5">
+          {counts.map(([k, n]) => (
+            <KindChip key={k} kind={k} text={String(n)} />
+          ))}
+        </div>
+      </div>
+      <p className="-mt-1 mb-4 text-sm text-slate-500">
+        Dates follow the proposed weeks: tests in the last class of the week, written work due on Friday.
+        {method === "llm" ? " Scope, topics and details drafted by the AI agent; review them." : " Scope, topics and details drafted from the course topics; review them."}
+      </p>
+      {sorted.length === 0 && <p className="text-sm text-slate-500">This syllabus has no assessments.</p>}
+      <div className="space-y-3">
+        {sorted.map((a) => {
+          const highlight = !original && a.changed;
+          const topicLabel = a.kind === "final_project" ? "Proposed project topics" : "Assignment topics";
+          return (
+            <div key={a.id} className={`rounded-2xl border p-5 ${highlight ? "border-indigo-200 bg-indigo-50/40" : "border-slate-200 bg-white"}`}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${KIND_STYLES[a.kind]}`}>{KIND_LABELS[a.kind]}</span>
+                    <p className="font-semibold">{a.name}</p>
+                    {highlight && <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">Changed</span>}
+                  </div>
+                  {highlight && a.originalWeek !== a.week && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Originally week {a.originalWeek}, {a.originalDate}
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2 text-sm">
+                  <CalendarClock className="size-4 text-slate-400" />
+                  {editing ? (
+                    <>
+                      {a.kind !== "final_exam" && (
+                        <select
+                          value={a.week ?? ""}
+                          onChange={(e) => onPatch(a.id, { week: Number(e.target.value) })}
+                          className="field !w-auto !px-2 !py-1"
+                          aria-label={`Week of ${a.name}`}
+                        >
+                          {weeks.map((w) => (
+                            <option key={w.id} value={w.week}>
+                              Week {w.week}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <input value={a.date} onChange={(e) => onPatch(a.id, { date: e.target.value })} className="field !w-32 !px-2 !py-1" aria-label={`Date of ${a.name}`} />
+                    </>
+                  ) : (
+                    <span className="font-medium">
+                      {week(a) ? `Week ${week(a)} · ` : "Exam period · "}
+                      {original ? a.originalDate : a.date}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-3 grid gap-4 text-sm md:grid-cols-2">
+                <div>
+                  <p className="label-caps mb-1">SCOPE</p>
+                  {editing ? (
+                    <LinesInput value={a.scope} onChange={(scope) => onPatch(a.id, { scope })} placeholder="One topic per line" />
+                  ) : a.scope.length ? (
+                    <ul className="space-y-0.5 text-slate-700">
+                      {a.scope.map((x, i) => (
+                        <li key={i}>{x}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-slate-400">Not set</p>
+                  )}
+                </div>
+                <div className="space-y-3">
+                  {(a.kind === "assignment" || a.kind === "final_project") && (
+                    <div>
+                      <p className="label-caps mb-1">{topicLabel.toUpperCase()}</p>
+                      {editing ? (
+                        <LinesInput value={a.topics} onChange={(topics) => onPatch(a.id, { topics })} placeholder="One topic per line" />
+                      ) : a.topics.length ? (
+                        <ol className="list-decimal space-y-0.5 pl-5 text-slate-700">
+                          {a.topics.map((t, i) => (
+                            <li key={i}>{t}</li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <p className="text-slate-400">Not set</p>
+                      )}
+                    </div>
+                  )}
+                  <div>
+                    <p className="label-caps mb-1">DETAILS</p>
+                    <Editable editing={editing} multiline value={a.details} onChange={(details) => onPatch(a.id, { details })} className="text-slate-700" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {editing && <p className="mt-3 text-xs text-slate-500">Moving an assessment to another week moves up to 3 hours of workload with it; the date is recalculated on save unless you change it.</p>}
+    </div>
+  );
+}
+
+function LinesInput({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder: string }) {
+  return (
+    <textarea
+      rows={Math.max(2, Math.min(8, value.length + 1))}
+      value={value.join("\n")}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value.split("\n"))}
+      className="field !px-3 !py-1.5 text-sm"
+    />
+  );
+}
+
+function NumberInput({ value, min, max, step = 1, onChange, label }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; label: string }) {
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      aria-label={label}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className="field !w-20 !px-2 !py-1 text-right"
+    />
   );
 }
 
@@ -185,21 +412,6 @@ function Editable({ editing, value, onChange, className = "", multiline = false 
     <textarea value={value} rows={3} onClick={stop} onChange={(e) => onChange(e.target.value)} className={cls} />
   ) : (
     <input value={value} onClick={stop} onChange={(e) => onChange(e.target.value)} className={cls} />
-  );
-}
-
-function FieldLine({ label, value, editing, onChange }: { label: string; value: string; editing: boolean; onChange: (v: string) => void }) {
-  if (!editing)
-    return value ? (
-      <p className="text-sm">
-        <span className="text-slate-400">{label}</span> <span className="text-slate-700">{value}</span>
-      </p>
-    ) : null;
-  return (
-    <div className="flex items-center gap-2">
-      <span className="w-20 shrink-0 text-sm text-slate-400">{label}</span>
-      <Editable editing value={value} onChange={onChange} className="text-sm" />
-    </div>
   );
 }
 

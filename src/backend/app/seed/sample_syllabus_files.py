@@ -16,6 +16,7 @@ SAMPLE = {
     "name": "Data Structures and Algorithms",
     "location": "Block B2, Lecture Hall 3",
     "semester": "Semester 2026/09",
+    "classes": "2 classes per week, 90 minutes each",
     "purpose": "Teach the core data structures and algorithm design techniques used in software development, with an emphasis on analysing efficiency.",
     "objectives": [
         "Analyse algorithms with asymptotic notation",
@@ -50,6 +51,7 @@ def write_sample_docx(path: Path) -> Path:
     run.bold, run.font.size = True, Pt(20)
     doc.add_paragraph(SAMPLE["location"])
     doc.add_paragraph(SAMPLE["semester"])
+    doc.add_paragraph(SAMPLE["classes"])
     doc.add_paragraph("Purpose of the Course")
     doc.add_paragraph(SAMPLE["purpose"])
     doc.add_paragraph("Specific Objectives")
@@ -77,14 +79,15 @@ def write_sample_docx(path: Path) -> Path:
 
 
 def write_sample_pdf(path: Path) -> Path:
-    weeks = [
-        {"date": d, "topic": t, "homework": h.removeprefix("Homework: "), "due": u.removeprefix("Due: ")}
-        for d, t, h, u in SAMPLE["weeks"]
-    ]
+    # An ORIGINAL syllabus (homework and due lines in the week cells), drawn with the export layout.
+    weeks = [{"week": i, "date": d, "topic": "\n".join(x for x in (t, h, u) if x)}
+             for i, (d, t, h, u) in enumerate(SAMPLE["weeks"], 1)]
     document = {
         "courseName": f"{SAMPLE['code']} {SAMPLE['name']}",
         "location": SAMPLE["location"],
         "intake": "2026/09",
+        "classesPerWeek": 2,
+        "classMinutes": 90,
         "purpose": SAMPLE["purpose"],
         "objectives": SAMPLE["objectives"],
         "texts": SAMPLE["texts"],

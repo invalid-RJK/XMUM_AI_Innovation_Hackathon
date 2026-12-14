@@ -57,7 +57,6 @@ def base_document(course: Course, intake: str) -> dict[str, Any]:
                 "week": w["week"],
                 "date": fmt_date(start + timedelta(weeks=w["week"] - 1)),
                 "topic": w["topic"],
-                "homework": w.get("homework", ""),
                 "due": w.get("due", ""),
                 "originalDue": w.get("due", ""),
                 "originalHours": float(w["hours"]),

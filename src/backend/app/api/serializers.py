@@ -16,6 +16,7 @@ from app.models import (
     SurveyResponse,
 )
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.proposal.assessment_plan import ensure_assessment_plan
 from app.services.proposal.schedule_constraint_validator import check_document
 from app.services.workflow.approval_workflow import allowed_transitions, can_edit, stage_owner
 
@@ -31,6 +32,8 @@ def course_json(c: Course, detail: bool = False) -> dict[str, Any]:
         "location": c.location,
         "credits": c.credits,
         "totalHours": c.total_hours,
+        "classesPerWeek": c.classes_per_week,
+        "classMinutes": c.class_minutes,
         "enrolledStudents": c.enrolled_students,
         "teachingStaff": c.teaching_staff,
         "weeks": len(c.plan),
@@ -106,7 +109,7 @@ def proposal_json(session: Session, p: ScheduleProposal, user: StaffUser) -> dic
         "status": p.status.value,
         "approved": p.status == ProposalStatus.APPROVED,
         "revision": p.revision,
-        "document": p.document,
+        "document": ensure_assessment_plan(p.document, course),
         "summary": p.summary,
         "triggered": p.triggered,
         "analysis": p.analysis,

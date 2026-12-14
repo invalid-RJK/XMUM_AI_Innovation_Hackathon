@@ -23,6 +23,8 @@ export interface CourseSummary {
   location: string;
   credits: number;
   totalHours: number;
+  classesPerWeek: number;
+  classMinutes: number;
   enrolledStudents: number;
   teachingStaff: number;
   weeks: number;
@@ -45,6 +47,8 @@ export interface CourseDraft {
   location: string;
   credits: number;
   totalHours: number;
+  classesPerWeek: number;
+  classMinutes: number;
   purpose: string;
   objectives: string[];
   texts: string[];
@@ -109,13 +113,32 @@ export interface SyllabusWeek {
   week: number;
   date: string;
   topic: string;
-  homework: string;
+  /** Internal: the deliverables in this week, joined with " + " (shown through `assessments`). */
   due: string;
   originalDue: string;
   originalHours: number;
   hours: number;
   changed: boolean;
   rationale: string | null;
+}
+
+export type AssessmentKind = "quiz" | "midterm" | "assignment" | "final_project" | "final_exam" | "other";
+
+/** One dated assessment of the proposed syllabus. The final exam has no teaching week (exam period). */
+export interface Assessment {
+  id: string;
+  name: string;
+  kind: AssessmentKind;
+  week: number | null;
+  originalWeek: number | null;
+  date: string;
+  originalDate: string;
+  /** Topics covered, e.g. "Week 3: Requirements Engineering". */
+  scope: string[];
+  /** Assignment tasks, or proposed final-project topics. */
+  topics: string[];
+  details: string;
+  changed: boolean;
 }
 
 export interface SyllabusDocument {
@@ -126,7 +149,12 @@ export interface SyllabusDocument {
   purpose: string;
   objectives: string[];
   texts: string[];
+  classesPerWeek: number;
+  classMinutes: number;
   weeks: SyllabusWeek[];
+  assessments: Assessment[];
+  /** Who wrote the assessment details. */
+  assessmentMethod?: "llm" | "rule-based";
   finalExam: string;
 }
 

@@ -63,7 +63,7 @@ def read_access_token(token: str) -> str | None:
         payload, signature = token.split(".", 1)
     except ValueError:
         return None
-    if not hmac.compare_digest(sign(payload), signature):
+    if not hmac.compare_digest(sign(payload).encode(), signature.encode()):  # bytes: any header text is comparable
         return None
     data = json.loads(_unb64(payload))
     if data.get("exp", 0) < time.time():

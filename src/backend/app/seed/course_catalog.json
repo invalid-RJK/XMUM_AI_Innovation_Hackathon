@@ -5,6 +5,8 @@
   "location": "Block A3, Lecture Hall 2",
   "credits": 3,
   "total_hours": 42,
+  "classes_per_week": 2,
+  "class_minutes": 90,
   "purpose": "Introduce the principles, processes and tools used to design, build and maintain reliable software systems in teams.",
   "objectives": [
    "Apply requirements engineering techniques to real problems",
@@ -125,6 +127,8 @@
   "location": "Block B1, Room 204",
   "credits": 4,
   "total_hours": 56,
+  "classes_per_week": 2,
+  "class_minutes": 120,
   "purpose": "Provide a foundation in search, knowledge representation, probabilistic reasoning and machine learning.",
   "objectives": [
    "Implement uninformed and informed search algorithms",
@@ -244,6 +248,8 @@
   "location": "Block A1, Lecture Hall 1",
   "credits": 3,
   "total_hours": 42,
+  "classes_per_week": 3,
+  "class_minutes": 60,
   "purpose": "Develop the mathematical reasoning that underpins computer science.",
   "objectives": [
    "Construct direct, contrapositive and inductive proofs",
@@ -363,6 +369,8 @@
   "location": "Block C2, Room 101",
   "credits": 2,
   "total_hours": 28,
+  "classes_per_week": 1,
+  "class_minutes": 120,
   "purpose": "Understand the history, society and governance of Malaysia.",
   "objectives": [
    "Describe the formation of Malaysia",
@@ -482,6 +490,8 @@
   "location": "Block A1, Room 305",
   "credits": 3,
   "total_hours": 42,
+  "classes_per_week": 2,
+  "class_minutes": 90,
   "purpose": "Equip students with the calculus tools used in algorithms, graphics and machine learning.",
   "objectives": [
    "Differentiate and integrate common functions",

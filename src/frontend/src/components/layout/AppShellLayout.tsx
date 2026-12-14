@@ -63,7 +63,7 @@ export default function AppShellLayout() {
 
       <div className="ml-64 min-w-0 flex-1">
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 px-8 py-4 text-sm backdrop-blur">
-          <span className="text-slate-500">Lecture Assist</span>
+          <span className="text-slate-500">MomosaAI</span>
           {breadcrumb(pathname, lecturer).map((c) => (
             <span key={c.label}>
               <span className="mx-2 text-slate-300">/</span>
@@ -94,7 +94,7 @@ export function BrandMark({ light = true }: { light?: boolean }) {
         <GraduationCap className="size-5" />
       </div>
       <div>
-        <p className={`text-[15px] font-bold leading-tight ${light ? "text-white" : "text-navy-900"}`}>Lecture Assist</p>
+        <p className={`text-[15px] font-bold leading-tight ${light ? "text-white" : "text-navy-900"}`}>MomosaAI</p>
         <p className={`text-xs ${light ? "text-white/60" : "text-slate-500"}`}>Workload Portal</p>
       </div>
     </div>

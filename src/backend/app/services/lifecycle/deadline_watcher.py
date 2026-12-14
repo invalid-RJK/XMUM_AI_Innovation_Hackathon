@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.services.lifecycle.inquiry_lifecycle import close_expired_inquiries
 
-log = logging.getLogger("lecture_assist.deadline_watcher")
+log = logging.getLogger("momosaai.deadline_watcher")
 
 
 async def run_deadline_watcher() -> None:

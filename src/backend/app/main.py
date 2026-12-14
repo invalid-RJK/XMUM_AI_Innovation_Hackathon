@@ -25,7 +25,7 @@ from app.services.lifecycle.inquiry_lifecycle import sweep_expired_if_due
 from app.services.llm.llm_provider import llm_status
 
 logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("lecture_assist")
+log = logging.getLogger("momosaai")
 
 
 @asynccontextmanager
@@ -42,7 +42,7 @@ async def lifespan(_: FastAPI):
             await watcher
 
 
-app = FastAPI(title="Lecture Assist API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="MomosaAI API", version="0.3.0", lifespan=lifespan)
 
 for router in (auth_routes.router, course_routes.router, inquiry_routes.router, public_survey_routes.router,
                public_survey_routes.lecturer_router, proposal_routes.router, system_routes.router):

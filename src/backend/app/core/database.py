@@ -31,6 +31,8 @@ _ADDED_COLUMNS = [
     ("inquiry", "questions_source", "VARCHAR"),
     ("inquiry", "questions_approved_at", "VARCHAR"),
     ("inquiry", "questions_approved_by", "VARCHAR"),
+    ("course", "classes_per_week", "INTEGER NOT NULL DEFAULT 2"),
+    ("course", "class_minutes", "INTEGER NOT NULL DEFAULT 90"),
 ]
 
 
@@ -39,6 +41,16 @@ def create_tables() -> None:
 
     SQLModel.metadata.create_all(engine)
     _add_missing_columns()
+    _add_unique_indexes()
+
+
+def _add_unique_indexes() -> None:
+    """Guarantees that concurrent requests cannot break (added after the first release, so done here)."""
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM lecturerparticipation WHERE id NOT IN "
+                          "(SELECT MIN(id) FROM lecturerparticipation GROUP BY inquiry_id, member_hash)"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_lecturer_once "
+                          "ON lecturerparticipation (inquiry_id, member_hash)"))
 
 
 def _add_missing_columns() -> None:

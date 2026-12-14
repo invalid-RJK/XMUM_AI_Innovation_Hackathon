@@ -60,6 +60,7 @@ def test_full_flow(client, tmp_path):
     assert r.status_code == 200, r.text
     preview = r.json()
     assert preview["course"]["code"] == "CSC201" and len(preview["course"]["plan"]) == 14
+    assert (preview["course"]["classesPerWeek"], preview["course"]["classMinutes"]) == (2, 90)
     body = preview["course"] | {"uploadId": preview["uploadId"], "enrolledStudents": 40, "teachingStaff": 2}
     r = client.post("/api/courses", headers=admin, json=body)
     assert r.status_code == 200, r.text
@@ -145,12 +146,33 @@ def test_full_flow(client, tmp_path):
     assert proposal["canEdit"] and [a["action"] for a in proposal["allowedActions"]] == ["submit"]
     pid = proposal["id"]
 
+    # the proposed syllabus: no homework or due lines; dated assessments with scope and topics; class timing
+    doc = proposal["document"]
+    assert "homework" not in doc["weeks"][0] and (doc["classesPerWeek"], doc["classMinutes"]) == (2, 90)
+    by_name = {a["name"]: a for a in doc["assessments"]}
+    assert {"quiz", "midterm", "assignment", "final_project", "final_exam"} <= {a["kind"] for a in doc["assessments"]}
+    assert by_name["Final Exam"]["date"] == doc["finalExam"] and len(by_name["Final Exam"]["scope"]) >= 10
+    assert by_name["Quiz 1"]["date"] == "30 Sep 2026" and by_name["Quiz 1"]["scope"][0].startswith("Week 1:")  # Wed, last class
+    assert by_name["Assignment 1"]["date"] == "2 Oct 2026" and by_name["Assignment 1"]["topics"]  # Friday
+    assert len(by_name["Final project"]["topics"]) == 3 and doc["assessmentMethod"] == "rule-based"
+
     # 5. human edit, then workflow with role checks
-    weeks = proposal["document"]["weeks"]
-    weeks[2]["homework"] = "Queue simulation (shortened)"
-    proposal = client.put(f"/api/proposals/{pid}/document", headers=admin, json={"document": {"weeks": weeks}}).json()
-    assert proposal["document"]["weeks"][2]["homework"] == "Queue simulation (shortened)"
+    weeks = doc["weeks"]
+    weeks[2]["topic"] = "Stacks and Queues (shortened)"
+    lab = by_name["Lab 7"]
+    target = 12 if lab["week"] != 12 else 10
+    edits = [{"id": lab["id"], "week": target, "date": lab["date"], "details": "Graph lab: MST on a road network."}]
+    proposal = client.put(f"/api/proposals/{pid}/document", headers=admin,
+                          json={"document": {"weeks": weeks, "assessments": edits}}).json()
+    doc = proposal["document"]
+    lab = next(a for a in doc["assessments"] if a["name"] == "Lab 7")
+    assert doc["weeks"][2]["topic"] == "Stacks and Queues (shortened)"
+    assert lab["week"] == target and lab["changed"] and lab["details"] == "Graph lab: MST on a road network."
+    assert lab["date"] != by_name["Lab 7"]["date"]  # re-dated with the move
+    assert "Lab 7" in doc["weeks"][target - 1]["due"] and doc["weeks"][target - 1]["changed"]
     assert proposal["warnings"] == []
+    bad = {"document": {"assessments": [{"id": lab["id"], "week": 40}]}}
+    assert client.put(f"/api/proposals/{pid}/document", headers=admin, json=bad).status_code == 400
 
     head, registrar = (login(client, e) for e in ("head@uni.edu", "registrar@uni.edu"))
     assert client.post(f"/api/proposals/{pid}/actions", headers=head, json={"action": "submit"}).status_code == 403
@@ -179,7 +201,9 @@ def test_full_flow(client, tmp_path):
     assert r.status_code == 200 and 'filename="CSC201_2026-09_syllabus.docx"' in r.headers["content-disposition"]
     doc = Document(io.BytesIO(r.content))
     assert doc.paragraphs[0].text.startswith("CSC201")  # original header, no DRAFT banner
-    assert "Queue simulation (shortened)" in doc.tables[0].rows[2].cells[1].text
+    assert doc.tables[0].rows[2].cells[1].text == "Stacks and Queues (shortened)\nAssignment: Lab 2 (25 Sep 2026)"
+    assert "Homework" not in "\n".join(c.text for row in doc.tables[0].rows for c in row.cells)
+    assert any("Lab 7" in row.cells[1].text and "Graph lab" in row.cells[1].text for row in doc.tables[-1].rows)
     r = client.get(f"/api/proposals/{pid}/export?format=pdf", headers=admin)
     assert r.status_code == 200 and r.content.startswith(b"%PDF")
 

@@ -1,4 +1,4 @@
-# Lecture Assist (LA soft)
+# MomosaAI
 
 Collects anonymous workload feedback from students and lecturers, detects overloaded weeks, and **proposes** a rebalanced syllabus. People approve every change (lecturer -> head of department -> registrar); the agent never applies anything by itself.
 
@@ -18,7 +18,7 @@ Without an API key every step uses a rule-based version, so the app works as-is.
 ant auth login        # or: export ANTHROPIC_API_KEY=...   (and LA_LLM=on when using `ant auth login`)
 cd src/backend && ./.venv/bin/python -m app.services.llm     # one small test request; prints what Claude drafted
 ```
-Claude then reads uploaded syllabi, drafts each survey's context questions (an admin edits and approves them before launch), groups comments into themes (Claude Haiku), and drafts the deadline moves (Claude Sonnet, tool use). Code still makes the overload decision and checks every move against the schedule rules; if Claude fails or refuses, the rule-based version is used. Every request and answer is logged (`GET /api/proposals/{id}/llm-calls`, admins only).
+Claude then reads uploaded syllabi, drafts each survey's context questions (an admin edits and approves them before launch), groups comments into themes (Claude Haiku), drafts the deadline moves (Claude Sonnet, tool use), and writes the assessment details of the proposed syllabus (scope of each quiz, midterm and final exam, assignment topics, proposed final-project topics). Code still makes the overload decision and checks every move against the schedule rules; if Claude fails or refuses, the rule-based version is used. Every request and answer is logged (`GET /api/proposals/{id}/llm-calls`, admins only).
 
 ## Who sees what
 | Role | Can do |

@@ -22,6 +22,8 @@ from app.models import LecturerParticipation, SubmissionThrottle
 COOKIE_PREFIX = "la_submitted_"
 MAX_SUBMISSIONS_PER_IP = 5
 WINDOW_SECONDS = 3600
+MAX_FAILED_LOGINS = 10
+LOGIN_WINDOW_SECONDS = 900
 
 
 def cookie_name(survey_token: str) -> str:
@@ -57,6 +59,26 @@ def rate_limited(session: Session, survey_token: str, ip: str) -> bool:
         session.add(SubmissionThrottle(key_hash=key, created_at=now))
     session.commit()
     return limited
+
+
+def _login_key(email: str, ip: str) -> str:
+    return sign(f"login:{email}:{ip}")
+
+
+def login_blocked(session: Session, email: str, ip: str) -> bool:
+    """Too many wrong passwords for this account from this network recently. Keyed by both, so
+    someone elsewhere cannot lock an account out."""
+    recent = session.exec(
+        select(func.count()).select_from(SubmissionThrottle).where(
+            SubmissionThrottle.key_hash == _login_key(email, ip),
+            SubmissionThrottle.created_at >= time.time() - LOGIN_WINDOW_SECONDS)
+    ).one()
+    return recent >= MAX_FAILED_LOGINS
+
+
+def record_failed_login(session: Session, email: str, ip: str) -> None:
+    session.add(SubmissionThrottle(key_hash=_login_key(email, ip), created_at=time.time()))
+    session.commit()
 
 
 def reset_rate_limits(session: Session) -> None:

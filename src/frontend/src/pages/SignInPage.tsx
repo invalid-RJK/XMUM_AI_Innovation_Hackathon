@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronRight, Eye, EyeOff } from "lucide-react";
 import { api } from "../api/apiClient";
@@ -7,6 +7,9 @@ import type { SignInOptions, StaffUser } from "../types/domain";
 import { useApiResource } from "../hooks/useApiResource";
 import { HeroGlow } from "../components/common/PageHero";
 import { BrandMark } from "../components/layout/AppShellLayout";
+import TypewriterText from "../components/common/TypewriterText";
+
+const HERO_LINES = ["Balance the load,", "not the blame."];
 
 /** Only same-app paths (e.g. a lecturer survey link), never another site. */
 export function safeNext(next: string | null): string {
@@ -31,6 +34,8 @@ export default function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [taglineVisible, setTaglineVisible] = useState(false);
+  const showTagline = useCallback(() => setTaglineVisible(true), []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,21 +57,17 @@ export default function SignInPage() {
       <div className="card grid w-full max-w-6xl overflow-hidden p-3 md:grid-cols-2">
         <div className="hero-surface hidden min-h-[38rem] md:block">
           <HeroGlow />
-          <div className="relative flex h-full flex-col justify-between p-10">
-            <p className="eyebrow">
-              <span className="size-1.5 rounded-full bg-rose-400" /> COURSE WORKLOAD INQUIRIES
+          <div className="relative flex h-full flex-col items-center justify-center p-6 text-center font-mono lg:p-10">
+            <h2 className="text-2xl font-bold leading-tight tracking-tight lg:text-4xl xl:text-5xl">
+              <TypewriterText lines={HERO_LINES} onDone={showTagline} />
+            </h2>
+            {/* Always rendered (invisible until typed), so the centred headline never jumps. */}
+            <p
+              className={`mx-auto mt-6 max-w-sm text-sm leading-relaxed text-white/80 ${taglineVisible ? "animate-rise-in" : "invisible"}`}
+            >
+              Listen to students and lecturers, find the overloaded weeks, and propose a fairer semester before it
+              starts hurting.
             </p>
-            <div>
-              <h2 className="text-5xl font-bold leading-tight tracking-tight">
-                Balance the load,
-                <br />
-                not the blame.
-              </h2>
-              <p className="mt-5 max-w-sm text-white/80">
-                Listen to students and lecturers, find the overloaded weeks, and propose a fairer semester before
-                it starts hurting.
-              </p>
-            </div>
           </div>
         </div>
 
@@ -106,7 +107,7 @@ export default function SignInPage() {
             {demoAccounts.length > 0 && (
               <div className="mt-7 rounded-xl bg-slate-50 p-4">
                 <p className="label-caps">DEMO ACCOUNTS · PASSWORD {demoPassword}</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-1 lg:grid-cols-2">
                   {demoAccounts.map((a) => (
                     <button
                       key={a.email}

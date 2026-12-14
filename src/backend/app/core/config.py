@@ -41,7 +41,7 @@ class Settings:
     on_vercel: bool = ON_VERCEL
     # Only /tmp is writable on Vercel; it is scratch space, never the source of truth.
     data_dir: Path = field(default_factory=lambda: Path(
-        os.environ.get("LA_DATA_DIR") or ("/tmp/lecture-assist" if ON_VERCEL else BACKEND_ROOT / "data")))
+        os.environ.get("LA_DATA_DIR") or ("/tmp/momosaai" if ON_VERCEL else BACKEND_ROOT / "data")))
     database_url_env: str | None = field(default_factory=_database_url)
     # "local" (files under data/uploads) or "blob" (private Vercel Blob store).
     storage_backend: str = field(default_factory=lambda: os.environ.get(
@@ -78,7 +78,11 @@ class Settings:
 
     @property
     def database_url(self) -> str:
-        return self.database_url_env or f"sqlite:///{self.data_dir / 'lecture_assist.db'}"
+        if self.database_url_env:
+            return self.database_url_env
+        db = self.data_dir / "momosaai.db"
+        legacy = self.data_dir / "lecture_assist.db"  # local databases created before the MomosaAI rename
+        return f"sqlite:///{legacy if legacy.exists() and not db.exists() else db}"
 
     @property
     def is_sqlite(self) -> bool:

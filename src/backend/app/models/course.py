@@ -12,6 +12,9 @@ class Course(SQLModel, table=True):
     location: str = ""
     credits: int = 3
     total_hours: int = 42
+    # Contact time: class meetings per week and the length of each, in minutes.
+    classes_per_week: int = 2
+    class_minutes: int = 90
     purpose: str = ""
     objectives: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     texts: list[str] = Field(default_factory=list, sa_column=Column(JSON))

@@ -24,6 +24,12 @@ export default function CourseDraftForm({ draft, onChange }: Props) {
         <Field label="Credits">
           <input type="number" min={1} value={draft.credits} onChange={(e) => set("credits", Number(e.target.value))} className="field" />
         </Field>
+        <Field label="Classes per week" hint="Class meetings">
+          <input type="number" min={1} max={7} value={draft.classesPerWeek} onChange={(e) => set("classesPerWeek", Number(e.target.value))} className="field" />
+        </Field>
+        <Field label="Class duration" hint="Minutes per class">
+          <input type="number" min={15} max={480} step={15} value={draft.classMinutes} onChange={(e) => set("classMinutes", Number(e.target.value))} className="field" />
+        </Field>
         <Field label="Location" wide>
           <input value={draft.location} onChange={(e) => set("location", e.target.value)} className="field" />
         </Field>
@@ -70,7 +76,7 @@ export default function CourseDraftForm({ draft, onChange }: Props) {
               <th className="w-16 px-4 py-3 font-medium">Week</th>
               <th className="px-4 py-3 font-medium">Topic</th>
               <th className="px-4 py-3 font-medium">Homework</th>
-              <th className="px-4 py-3 font-medium">Due (separate with +)</th>
+              <th className="px-4 py-3 font-medium">Assessments (separate with +)</th>
               <th className="w-24 px-4 py-3 font-medium">Hours</th>
               <th className="w-12" />
             </tr>

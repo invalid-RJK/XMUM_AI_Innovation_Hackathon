@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from app.services.ingest.document_text_extractor import ExtractedDocument
 from app.services.ingest.syllabus_structure_parser import FINAL_EXAM, ParsedSyllabus, estimate_week_hours, parse_syllabus
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
+from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize, redact
 
 # Long documents are not truncated silently: past this size the rule-based parser is used.
 MAX_DOCUMENT_CHARS = 150_000
@@ -28,8 +29,11 @@ Rules:
 - A row that only holds the final exam (no topic of its own and no homework, usually in the exam period after
   the last teaching week) is NOT a teaching week: leave it out of weeks and put its date or label in final_exam.
 - hours: the estimated student workload for that week in hours, only if the document states it; otherwise null.
+- classes_per_week / class_minutes: how many class meetings a week and how long each is in minutes, only if the
+  document states it (e.g. "two 90-minute lectures a week" -> 2 and 90); otherwise null.
 - final_exam: the final exam date (as written, e.g. "21 Dec 2026") or label if given.
 - notes: short warnings for the reviewer about anything ambiguous (e.g. a week you could not place)."""
+SYSTEM += UNTRUSTED_DATA_RULE
 
 
 class ExtractedWeek(BaseModel):
@@ -46,6 +50,8 @@ class SyllabusExtraction(BaseModel):
     location: str = ""
     semester_line: str = ""
     credits: int | None = None
+    classes_per_week: int | None = None
+    class_minutes: int | None = None
     purpose: str = ""
     objectives: list[str] = Field(default_factory=list)
     texts: list[str] = Field(default_factory=list)
@@ -55,11 +61,20 @@ class SyllabusExtraction(BaseModel):
 
 
 def render_document(doc: ExtractedDocument) -> str:
-    parts = ["## Paragraphs", *doc.paragraphs]
+    """Document text for the prompt. Every paragraph and cell is untrusted (indirect injection) and is
+    neutralized; the rule-based parser still reads the original document."""
+    parts = ["## Paragraphs", *(neutralize(p) for p in doc.paragraphs)]
     for i, table in enumerate(doc.tables, 1):
         parts.append(f"## Table {i}")
-        parts += [" | ".join(cell.replace("\n", " / ") for cell in row) for row in table]
+        parts += [" | ".join(neutralize(cell.replace("\n", " / ")) for cell in row) for row in table]
     return "\n".join(parts)
+
+
+def _text(value: str, max_len: int = 2000) -> str:
+    """Strings copied from Claude's answer into the saved course: injected phrasing is removed, the wording is
+    otherwise kept. The prompt showed angle brackets as ‹ ›, so put them back."""
+    text = " ".join(redact(value).replace("‹", "<").replace("›", ">").split())
+    return text[:max_len]
 
 
 def to_parsed(x: SyllabusExtraction) -> ParsedSyllabus:
@@ -79,21 +94,23 @@ def to_parsed(x: SyllabusExtraction) -> ParsedSyllabus:
         final_exam = final_exam or last.topic.strip()
     code = re.sub(r"\s+", "", x.code).upper()
     out.code = code if CODE.match(code) else ""
-    out.name, out.location, out.semester_line = x.name.strip(), x.location.strip(), x.semester_line.strip()
+    out.name, out.location, out.semester_line = _text(x.name, 200), _text(x.location, 200), _text(x.semester_line, 200)
     out.credits = x.credits if x.credits and 1 <= x.credits <= 20 else 3
-    out.purpose = x.purpose.strip()
-    out.objectives = [o.strip() for o in x.objectives if o.strip()]
-    out.texts = [t.strip() for t in x.texts if t.strip()]
-    out.final_exam_label = final_exam
+    out.classes_per_week = x.classes_per_week if x.classes_per_week and 1 <= x.classes_per_week <= 7 else None
+    out.class_minutes = x.class_minutes if x.class_minutes and 15 <= x.class_minutes <= 480 else None
+    out.purpose = _text(x.purpose)
+    out.objectives = [_text(o, 500) for o in x.objectives if o.strip()][:20]
+    out.texts = [_text(t, 500) for t in x.texts if t.strip()][:20]
+    out.final_exam_label = _text(final_exam, 100)
     estimated = False
     for w in weeks:
         hours = w.hours if w.hours is not None and 0 <= w.hours <= 80 else None
         if hours is None:
             estimated = True
             hours = estimate_week_hours(w.homework, w.due)
-        out.plan.append({"week": w.week, "label": f"Week {w.week}", "topic": w.topic.strip(),
-                         "homework": w.homework.strip(), "due": w.due.strip(), "hours": float(hours)})
-    out.warnings = [n.strip() for n in x.notes if n.strip()][:5]
+        out.plan.append({"week": w.week, "label": f"Week {w.week}", "topic": _text(w.topic, 300),
+                         "homework": _text(w.homework, 500), "due": _text(w.due, 300), "hours": float(hours)})
+    out.warnings = [clean_output(n, 300) for n in x.notes if n.strip()][:5]
     if not out.code:
         out.warnings.append("No valid course code found. Enter it before saving.")
     if estimated:
@@ -108,7 +125,7 @@ def extract_syllabus(doc: ExtractedDocument, filename: str, agent: ClaudeAgent |
         try:
             answer = agent.structured(
                 "ingest", system=SYSTEM, output=SyllabusExtraction, effort="medium",
-                prompt=f"File name: {filename}\n\n<document>\n{text}\n</document>",
+                prompt=f"File name: {neutralize(filename, max_len=120)}\n\n<document>\n{text}\n</document>",
             )
             return to_parsed(answer), "llm"
         except LLMFailed:
