@@ -8,7 +8,7 @@ Drafts survey questions for a catalog course and prints them, or explains why Cl
 import json
 from pathlib import Path
 
-from app.models import Course, RespondentGroup
+from app.models import Course
 from app.services.llm.claude_agent import LLMFailed
 from app.services.llm.llm_provider import get_agent_llm, llm_status
 from app.services.survey.question_set_builder import DESIGN_SYSTEM, DesignedQuestionSet, _course_outline
@@ -27,7 +27,7 @@ def main() -> None:
     course = Course(**data, created_at="")
     try:
         answer = agent.structured("survey_design", system=DESIGN_SYSTEM, output=DesignedQuestionSet, effort="low",
-                                  prompt=f"Respondent group: {RespondentGroup.STUDENT.value}s\n\n<course>\n{_course_outline(course)}\n</course>")
+                                  prompt=f"<course>\n{_course_outline(course)}\n</course>")
     except LLMFailed as e:
         print("Claude request failed:", e)
         raise SystemExit(1) from e

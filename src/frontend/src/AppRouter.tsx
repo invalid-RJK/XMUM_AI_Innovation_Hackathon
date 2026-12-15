@@ -7,16 +7,15 @@ import CourseAssessmentsPage from "./pages/CourseAssessmentsPage";
 import CourseAssessmentDetailPage from "./pages/CourseAssessmentDetailPage";
 import SyllabusUploadPage from "./pages/SyllabusUploadPage";
 import PublicSurveyPage from "./pages/PublicSurveyPage";
-import OpenSurveysPage from "./pages/OpenSurveysPage";
 import LecturerHomePage from "./pages/LecturerHomePage";
 import PlanReviewPage from "./pages/PlanReviewPage";
 import SharedPlansPage from "./pages/SharedPlansPage";
 import AppShellLayout from "./components/layout/AppShellLayout";
 
 /**
- * Public:    /surveys (open student surveys), /s/:token (one survey), /login
+ * Public:    /s/:token (one survey; asks lecturers to sign in), /login
  * Lecturer:  / (open lecturer surveys + proposals awaiting review), /reviews/:inquiryId (review and send a plan)
- * Any staff: /shared-plans/:planId (reviewed plans sent to or by them)
+ * Any staff: /shared-plans (closed inquiries on their way through the approval, by role), /shared-plans/:planId (a review sent to or by them)
  * Admin, head of department, registrar: /, /assessments, /assessments/upload, /assessments/:code, /syllabus/:inquiryId
  * (Creating/launching inquiries and uploading syllabi is admin-only; the backend enforces every rule.)
  */
@@ -27,7 +26,6 @@ export default function AppRouter() {
   return (
     <Routes>
       <Route path="/s/:token" element={<PublicSurveyPage />} />
-      <Route path="/surveys" element={<OpenSurveysPage />} />
       {session ? (
         <>
           <Route element={<AppShellLayout />}>

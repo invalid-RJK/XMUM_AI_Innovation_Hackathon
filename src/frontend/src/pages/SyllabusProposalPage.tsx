@@ -33,8 +33,8 @@ export default function SyllabusProposalPage() {
     return (
       <div className="card mx-auto max-w-xl p-10 text-center">
         <p className="text-slate-600">{proposalRes.error}</p>
-        <Link to="/" className="btn-primary mt-6">
-          <ArrowLeft className="size-4" /> Back to inquiries
+        <Link to="/shared-plans" className="btn-primary mt-6">
+          <ArrowLeft className="size-4" /> Back to Shared Plans
         </Link>
       </div>
     );

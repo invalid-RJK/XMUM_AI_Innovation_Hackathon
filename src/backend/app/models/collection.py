@@ -4,8 +4,8 @@ from sqlmodel import Field, SQLModel
 
 
 class SubmissionThrottle(SQLModel, table=True):
-    """One row per submission attempt, for the per-network rate limit (shared by all serverless instances).
-    `key_hash` is HMAC(secret, survey token + client IP): the raw IP is never stored. Rows expire after the window."""
+    """One row per wrong password, for the sign-in limit (shared by all serverless instances).
+    `key_hash` is HMAC(secret, email + client IP): neither is stored. Old rows are deleted."""
 
     id: int | None = Field(default=None, primary_key=True)
     key_hash: str = Field(index=True)

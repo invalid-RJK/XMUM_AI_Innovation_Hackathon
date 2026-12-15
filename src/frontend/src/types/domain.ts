@@ -1,6 +1,7 @@
 /** Shapes returned by the FastAPI backend (src/backend/app/api/serializers.py). */
 
-export type Group = "student" | "lecturer";
+/** Who answers surveys. */
+export type Group = "lecturer";
 export type StaffRole = "admin" | "lecturer" | "dept_head" | "registrar";
 
 export interface StaffUser {
@@ -135,7 +136,6 @@ export interface Inquiry {
   courseCode: string;
   courseName: string;
   intake: string;
-  audiences: Group[];
   status: InquiryStatus;
   createdAt: string;
   createdBy: string;
@@ -143,9 +143,10 @@ export interface Inquiry {
   deadline: string | null;
   closedAt: string | null;
   threshold: { baseline: number; fraction: number; minResponses: number };
-  invited: Record<Group, number>;
-  responses: Record<Group, number>;
-  surveyLinks: Partial<Record<Group, string>>;
+  /** Lecturers invited, and how many have answered. */
+  invited: number;
+  responses: number;
+  surveyLink: string;
   /** Who wrote the survey questions and whether an admin approved them (required to launch). */
   questions: { source: "llm" | "rule-based" | "mixed" | "edited" | null; approvedAt: string | null; approvedBy: string | null };
   proposalId: string | null;
@@ -323,7 +324,6 @@ export interface PublicSurvey {
   courseCode: string;
   courseName: string;
   intake: string;
-  group: Group;
   status: InquiryStatus;
   open: boolean;
   deadline: string | null;
@@ -331,15 +331,15 @@ export interface PublicSurvey {
   alreadySubmitted: boolean;
 }
 
-/** An issued (ongoing) survey a respondent can answer: GET /api/public/surveys, GET /api/lecturer/surveys. */
+/** An issued (ongoing) survey a respondent can answer: GET /api/lecturer/surveys. */
 export interface OpenSurvey {
   courseCode: string;
   courseName: string;
   intake: string;
   deadline: string | null;
   token: string;
-  /** Lecturer list only: this lecturer already answered. */
-  submitted?: boolean;
+  /** This lecturer already answered. */
+  submitted: boolean;
 }
 
 /** A proposal waiting for the lecturer review stage: GET /api/proposals/pending-review. */
@@ -351,6 +351,22 @@ export interface PendingReview {
   intake: string;
   revision: number;
   changedWeeks: number;
+  updatedAt: string;
+}
+
+/** A closed inquiry on its way through the approval: GET /api/proposals. */
+export interface ClosedInquiryPlan {
+  inquiryId: string;
+  courseCode: string;
+  courseName: string;
+  intake: string;
+  /** null while the plan is still being drafted. */
+  status: ProposalStatus | null;
+  revision: number;
+  changedWeeks: number;
+  stageOwner: StaffRole | null;
+  /** The signed-in role has to act on it now. */
+  myTurn: boolean;
   updatedAt: string;
 }
 

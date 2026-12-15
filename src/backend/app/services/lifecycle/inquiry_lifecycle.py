@@ -37,6 +37,7 @@ from app.services.proposal.schedule_proposer import ProposalDraft, propose_sched
 from app.services.proposal.topic_planner import plan_topics, topic_summary
 from app.services.survey.question_set_builder import design_question_set, normalize_question_set
 from app.services.trigger.overload_trigger_engine import (
+    EVALUATED_GROUP,
     TriggerConfig,
     TriggerDecision,
     aggregate_group,
@@ -51,50 +52,43 @@ class LifecycleError(Exception):
     pass
 
 
-def create_inquiry(session: Session, course: Course, intake: str, audiences: list[str], actor: str,
-                   agent: Any | None = None) -> Inquiry:
-    """Create a planned inquiry with a drafted question set per group (Claude if available).
+def create_inquiry(session: Session, course: Course, intake: str, actor: str, agent: Any | None = None) -> Inquiry:
+    """Create a planned inquiry with a drafted question set (Claude if available).
     The questions must be reviewed and approved by an admin before the inquiry can launch."""
-    drafts, source = _design_questions(course, audiences, agent)
+    # Can take a minute with Claude, so nothing is written before it returns.
+    questions, source = design_question_set(course, agent)
     inquiry = Inquiry(
         id=uuid.uuid4().hex[:10],
         course_code=course.code,
         intake=intake,
-        audiences=[g for g in ("student", "lecturer") if g in audiences],
         created_at=now_iso(),
         created_by=actor,
-        invited_students=course.enrolled_students,
         invited_lecturers=course.teaching_staff,
-        student_token=new_public_token(),
         lecturer_token=new_public_token(),
     )
     session.add(inquiry)
     session.flush()  # parent row first: Postgres enforces foreign keys (SQLite does not by default)
     inquiry.questions_source = source
-    for group, questions in drafts.items():
-        _replace_questions(session, inquiry, group, questions)
+    _replace_questions(session, inquiry, questions)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="created", actor=actor,
-                 detail={"course": course.code, "intake": intake, "audiences": inquiry.audiences})
+                 detail={"course": course.code, "intake": intake})
     return inquiry
 
 
-def _design_questions(course: Course, audiences: list[str], agent: Any | None) -> tuple[dict[RespondentGroup, list[dict[str, Any]]], str]:
-    """(questions per group, source). Can take a minute with Claude, so callers write nothing before it returns."""
-    sources, drafts = set(), {}
-    for group in (RespondentGroup.STUDENT, RespondentGroup.LECTURER):
-        surveyed = group.value in audiences
-        drafts[group], source = design_question_set(course, group, agent if surveyed else None)  # no Claude call for nobody
-        if surveyed:
-            sources.add(source)
-    return drafts, "llm" if sources == {"llm"} else "rule-based" if sources == {"rule-based"} else "mixed"
+def survey_questions(session: Session, inquiry_id: str) -> list[SurveyQuestion]:
+    return list(session.exec(
+        select(SurveyQuestion)
+        .where(SurveyQuestion.inquiry_id == inquiry_id, SurveyQuestion.group == RespondentGroup.LECTURER)
+        .order_by(SurveyQuestion.position)
+    ))
 
 
-def _replace_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, questions: list[dict[str, Any]]) -> None:
-    for old in session.exec(select(SurveyQuestion).where(SurveyQuestion.inquiry_id == inquiry.id, SurveyQuestion.group == group)):
+def _replace_questions(session: Session, inquiry: Inquiry, questions: list[dict[str, Any]]) -> None:
+    for old in survey_questions(session, inquiry.id):
         session.delete(old)
     session.flush()
     for pos, q in enumerate(questions):
-        session.add(SurveyQuestion(inquiry_id=inquiry.id, group=group, position=pos, **q))
+        session.add(SurveyQuestion(inquiry_id=inquiry.id, group=RespondentGroup.LECTURER, position=pos, **q))
 
 
 def _require_planned(inquiry: Inquiry) -> None:
@@ -102,27 +96,26 @@ def _require_planned(inquiry: Inquiry) -> None:
         raise LifecycleError("Questions can only be changed before the inquiry is launched.")
 
 
-def edit_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, questions: list[dict[str, Any]], actor: str) -> None:
-    """Admin edit of one group's questions. Validated by code; resets the approval."""
+def edit_questions(session: Session, inquiry: Inquiry, questions: list[dict[str, Any]], actor: str) -> None:
+    """Admin edit of the questions. Validated by code; resets the approval."""
     _require_planned(inquiry)
     course = session.get(Course, inquiry.course_code)
-    clean = normalize_question_set(course, group, questions)  # raises QuestionSetError
-    _replace_questions(session, inquiry, group, clean)
+    clean = normalize_question_set(course, questions)  # raises QuestionSetError
+    _replace_questions(session, inquiry, clean)
     inquiry.questions_source = "edited"
     inquiry.questions_approved_at = inquiry.questions_approved_by = None
     session.add(inquiry)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="questions_edited", actor=actor,
-                 detail={"group": group.value, "questions": len(clean)})
+                 detail={"questions": len(clean)})
 
 
 def regenerate_questions(session: Session, inquiry: Inquiry, actor: str, agent: Any | None) -> None:
     _require_planned(inquiry)
     course = session.get(Course, inquiry.course_code)
-    drafts, source = _design_questions(course, inquiry.audiences, agent)
+    questions, source = design_question_set(course, agent)
     session.refresh(inquiry)  # it may have been launched while Claude was writing: its questions are fixed then
     _require_planned(inquiry)
-    for group, questions in drafts.items():
-        _replace_questions(session, inquiry, group, questions)
+    _replace_questions(session, inquiry, questions)
     inquiry.questions_source = source
     inquiry.questions_approved_at = inquiry.questions_approved_by = None
     session.add(inquiry)
@@ -130,8 +123,15 @@ def regenerate_questions(session: Session, inquiry: Inquiry, actor: str, agent: 
                  detail={"source": inquiry.questions_source})
 
 
+def _require_questions(session: Session, inquiry: Inquiry) -> None:
+    """Inquiries planned for students only (no longer possible) have no questions for lecturers."""
+    if not survey_questions(session, inquiry.id):
+        raise LifecycleError("This inquiry has no survey questions yet. Regenerate them first.")
+
+
 def approve_questions(session: Session, inquiry: Inquiry, actor: str) -> None:
     _require_planned(inquiry)
+    _require_questions(session, inquiry)
     inquiry.questions_approved_at, inquiry.questions_approved_by = now_iso(), actor
     session.add(inquiry)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="questions_approved", actor=actor,
@@ -143,6 +143,8 @@ def set_deadline(session: Session, inquiry: Inquiry, deadline_iso: str, actor: s
         raise LifecycleError("This inquiry is closed.")
     if inquiry.status == InquiryStatus.PLANNED and not inquiry.questions_approved_at:
         raise LifecycleError("Review and approve the survey questions before launching this inquiry.")
+    if inquiry.status == InquiryStatus.PLANNED:
+        _require_questions(session, inquiry)
     try:
         deadline = parse_iso(deadline_iso)
         deadline_iso = to_iso(deadline)
@@ -160,31 +162,22 @@ def set_deadline(session: Session, inquiry: Inquiry, deadline_iso: str, actor: s
     return inquiry
 
 
-def group_answers(session: Session, inquiry_id: str) -> dict[str, list[dict[str, Any]]]:
-    out: dict[str, list[dict[str, Any]]] = {"student": [], "lecturer": []}
-    for r in session.exec(select(SurveyResponse).where(SurveyResponse.inquiry_id == inquiry_id)):
-        out[r.group.value].append(r.answers)
-    return out
-
-
 def evaluate_inquiry(session: Session, inquiry: Inquiry, course: Course) -> tuple[list[TriggerDecision], dict[str, list]]:
-    """Aggregate responses and run the deterministic trigger for each surveyed group."""
+    """Aggregate the lecturers' responses and run the deterministic trigger."""
     config = TriggerConfig(inquiry.baseline, inquiry.fraction, inquiry.min_responses)
-    answers = group_answers(session, inquiry.id)
+    rows = session.exec(select(SurveyResponse).where(SurveyResponse.inquiry_id == inquiry.id,
+                                                     SurveyResponse.group == RespondentGroup(EVALUATED_GROUP)))
+    answers = [r.answers for r in rows]
     weeks = [w["week"] for w in course.plan]
-    invited = {"student": inquiry.invited_students, "lecturer": inquiry.invited_lecturers}
-    decisions = [
-        evaluate_trigger(aggregate_group(g, answers[g], weeks, invited[g], config), config) for g in inquiry.audiences
-    ]
-    return decisions, answers
+    decision = evaluate_trigger(aggregate_group(EVALUATED_GROUP, answers, weeks, inquiry.invited_lecturers, config), config)
+    return [decision], {EVALUATED_GROUP: answers}
 
 
 def inquiry_insights(session: Session, inquiry: Inquiry, course: Course, decisions: list[TriggerDecision],
                      answers: dict[str, list]) -> dict[str, dict[str, Any]]:
     """Aggregates of both survey parts (timetable and difficulty) for the proposal steps."""
-    questions: dict[str, list[dict[str, Any]]] = {"student": [], "lecturer": []}
-    for q in session.exec(select(SurveyQuestion).where(SurveyQuestion.inquiry_id == inquiry.id).order_by(SurveyQuestion.position)):
-        questions[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt})
+    questions = {EVALUATED_GROUP: [{"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt}
+                                   for q in survey_questions(session, inquiry.id)]}
     config = TriggerConfig(inquiry.baseline, inquiry.fraction, inquiry.min_responses)
     return survey_insights(decisions, answers, questions, [w["week"] for w in course.plan], config)
 

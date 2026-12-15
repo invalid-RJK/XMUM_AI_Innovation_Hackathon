@@ -3,9 +3,9 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { BookOpenText, ClipboardList, FileCheck2, GraduationCap, Inbox, LogOut, Menu, MessageSquareText, X } from "lucide-react";
 import { isLecturer, ROLE_LABELS, signOut, useSession } from "../../state/sessionStore";
 
-const SHARED_PLANS = { to: "/shared-plans", label: "Shared Plans", icon: Inbox, match: (p: string) => p.startsWith("/shared-plans") };
+const SHARED_PLANS = { to: "/shared-plans", label: "Shared Plans", icon: Inbox, match: (p: string) => p.startsWith("/shared-plans") || p.startsWith("/syllabus") };
 const STAFF_NAV = [
-  { to: "/", label: "Course Inquiries", icon: ClipboardList, match: (p: string) => p === "/" || p.startsWith("/syllabus") },
+  { to: "/", label: "Course Inquiries", icon: ClipboardList, match: (p: string) => p === "/" },
   { to: "/assessments", label: "Course Assessments", icon: BookOpenText, match: (p: string) => p.startsWith("/assessments") },
   SHARED_PLANS,
 ];
@@ -18,9 +18,10 @@ const LECTURER_NAV = [
 
 function breadcrumb(pathname: string, lecturer: boolean): { label: string; to?: string }[] {
   const home = lecturer ? "My Surveys" : "Course Inquiries";
-  if (pathname.startsWith("/shared-plans")) return [{ label: "Shared Plans" }];
+  if (pathname.startsWith("/shared-plans/")) return [{ label: "Shared Plans", to: "/shared-plans" }, { label: "Sent Review" }];
+  if (pathname === "/shared-plans") return [{ label: "Shared Plans" }];
   if (pathname.startsWith("/reviews")) return [{ label: home, to: "/" }, { label: "Plan Review" }];
-  if (pathname.startsWith("/syllabus")) return [{ label: home, to: "/" }, { label: "Proposed Syllabus" }];
+  if (pathname.startsWith("/syllabus")) return [{ label: "Shared Plans", to: "/shared-plans" }, { label: "Proposed Syllabus" }];
   if (lecturer) return [{ label: home }];
   if (pathname === "/assessments/upload") return [{ label: "Course Assessments", to: "/assessments" }, { label: "Upload Proposed Syllabus" }];
   if (pathname.startsWith("/assessments/")) return [{ label: "Course Assessments", to: "/assessments" }, { label: pathname.split("/")[2] }];

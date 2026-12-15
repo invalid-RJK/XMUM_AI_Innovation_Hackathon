@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models import RespondentGroup
 from app.seed.sample_syllabus_files import write_sample_docx
 from app.services.analysis.feedback_analyzer import ThemeAnalysis, analyze_feedback
 from app.services.ingest.document_text_extractor import extract_document
@@ -130,7 +129,7 @@ def test_survey_design_keeps_scored_items(catalog_course):
         {"key": "lab_hours", "part": "timetable", "kind": "number", "prompt": "Hours per week on labs?", "min": 0, "max": 500},
         {"key": "uml_hard", "part": "difficulty", "kind": "likert", "prompt": "UML modelling needs knowledge I did not have."},
     ])
-    questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=designed))
+    questions, source = design_question_set(course, agent_with(parse=designed))
     keys = [q["key"] for q in questions]
     assert source == "llm" and keys == ["week_load", "overall_load", "lab_hours",
                                          "topic_difficulty", "course_difficulty", "uml_hard", "comment"]
@@ -140,11 +139,11 @@ def test_survey_design_keeps_scored_items(catalog_course):
     # a part Claude leaves out gets the standard questions, so the survey always has both
     one_part = DesignedQuestionSet(questions=[
         {"key": f"time_{i}", "part": "timetable", "kind": "likert", "prompt": f"Statement {i}."} for i in range(2)])
-    questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=one_part))
+    questions, source = design_question_set(course, agent_with(parse=one_part))
     assert source == "llm" and "prior_knowledge" in [q["key"] for q in questions if q["part"] == "difficulty"]
 
     clash = DesignedQuestionSet(questions=[{"key": "week_load", "part": "timetable", "kind": "likert", "prompt": "x"}] * 3)
-    questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=clash))
+    questions, source = design_question_set(course, agent_with(parse=clash))
     assert source == "rule-based" and all(k in [q["key"] for q in questions] for k in CORE_KEYS)
 
 
@@ -248,7 +247,7 @@ def test_real_sdk_structured_request_shape(catalog_course):
     answer = {"questions": [{"key": "lab_hours", "part": "timetable", "kind": "number", "prompt": "Lab hours per week?", "min": 0, "max": 20},
                             {"key": "clash", "part": "timetable", "kind": "likert", "prompt": "Deadlines clash with other courses.", "min": None, "max": None}]}
     agent = _sdk_agent([_message([{"type": "text", "text": json.dumps(answer)}])], seen)
-    questions, source = design_question_set(catalog_course("SOF106"), RespondentGroup.STUDENT, agent)
+    questions, source = design_question_set(catalog_course("SOF106"), agent)
     assert source == "llm" and [q["key"] for q in questions][2:4] == ["lab_hours", "clash"]
     body, headers = seen[0]["body"], seen[0]["headers"]
     assert body["model"] == "claude-sonnet-5-5" and body["fallbacks"] == "default"

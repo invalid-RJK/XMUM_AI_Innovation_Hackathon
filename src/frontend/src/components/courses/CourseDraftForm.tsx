@@ -33,10 +33,10 @@ export default function CourseDraftForm({ draft, onChange }: Props) {
         <Field label="Location" wide>
           <input value={draft.location} onChange={(e) => set("location", e.target.value)} className="field" />
         </Field>
-        <Field label="Enrolled students" hint="Invited to student surveys">
+        <Field label="Enrolled students" hint="For information">
           <input type="number" min={1} value={draft.enrolledStudents} onChange={(e) => set("enrolledStudents", Number(e.target.value))} className="field" />
         </Field>
-        <Field label="Teaching staff" hint="Invited to lecturer surveys">
+        <Field label="Teaching staff" hint="Lecturers invited to the survey">
           <input type="number" min={1} value={draft.teachingStaff} onChange={(e) => set("teachingStaff", Number(e.target.value))} className="field" />
         </Field>
         <Field label="Purpose of the course" full>

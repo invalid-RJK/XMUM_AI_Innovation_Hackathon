@@ -1,3 +1,4 @@
+import secrets
 from enum import StrEnum
 from typing import Any
 
@@ -12,17 +13,16 @@ class InquiryStatus(StrEnum):
 
 
 class RespondentGroup(StrEnum):
-    STUDENT = "student"
+    STUDENT = "student"  # only in rows saved before the student survey was removed
     LECTURER = "lecturer"
 
 
 class Inquiry(SQLModel, table=True):
-    """A workload survey for one course and intake (the "Survey" in CLAUDE.md)."""
+    """A workload survey of the lecturers of one course, for one intake."""
 
     id: str = Field(primary_key=True)
     course_code: str = Field(foreign_key="course.code", index=True)
     intake: str
-    audiences: list[str] = Field(default_factory=list, sa_column=Column(JSON))
     status: InquiryStatus = InquiryStatus.PLANNED
     created_at: str
     created_by: str
@@ -33,16 +33,17 @@ class Inquiry(SQLModel, table=True):
     baseline: int = 4
     fraction: float = 0.3
     min_responses: int = 10
-    invited_students: int = 0
     invited_lecturers: int = 0
     # Survey questions: who wrote them ("llm" | "rule-based" | "edited") and the admin approval
     # that is required before the inquiry can be launched.
     questions_source: str | None = None
     questions_approved_at: str | None = None
     questions_approved_by: str | None = None
-    # Anonymous public links, one per group.
-    student_token: str = Field(unique=True, index=True)
-    lecturer_token: str = Field(unique=True, index=True)
+    lecturer_token: str = Field(unique=True, index=True)  # the survey link
+    # Left over from the student survey (removed). Never read; existing databases require a value.
+    audiences: list[str] = Field(default_factory=lambda: ["lecturer"], sa_column=Column(JSON))
+    invited_students: int = 0
+    student_token: str = Field(default_factory=lambda: secrets.token_urlsafe(16), unique=True, index=True)
 
 
 class SurveyQuestion(SQLModel, table=True):

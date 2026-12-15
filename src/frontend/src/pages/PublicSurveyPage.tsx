@@ -14,15 +14,15 @@ import SurveyQuestionField from "../components/survey/SurveyQuestionField";
 type Answer = number | string | Record<string, number> | undefined;
 
 /**
- * One survey, opened from a per-group link or a survey list. Student surveys need no sign-in;
- * lecturer surveys need a lecturer account (used only to allow one answer). No identity is stored with answers.
+ * One survey, opened from its link or the lecturer's survey list. Needs a lecturer account, used only to
+ * allow one answer. No identity is stored with answers.
  */
 export default function PublicSurveyPage() {
   const { token = "" } = useParams();
   const session = useSession();
   const { data: survey, error, errorStatus } = useApiResource<PublicSurvey>(`/api/public/surveys/${token}`);
   const lecturer = isLecturer(session?.user.role);
-  const backTo = session ? { to: "/", label: lecturer ? "Back to my surveys" : "Back to portal" } : { to: "/surveys", label: "All open surveys" };
+  const backTo = session ? { to: "/", label: lecturer ? "Back to my surveys" : "Back to portal" } : { to: "/login", label: "Staff sign-in" };
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [missing, setMissing] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState("");
@@ -59,7 +59,6 @@ export default function PublicSurveyPage() {
   };
 
   const parts = SURVEY_PARTS.filter((p) => survey?.questions.some((q) => q.part === p.part));
-  const groupLabel = survey?.group === "lecturer" ? "Lecturer" : "Student";
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -81,7 +80,7 @@ export default function PublicSurveyPage() {
         )}
         {survey && (
           <PageHero
-            eyebrow={`${groupLabel.toUpperCase()} WORKLOAD SURVEY`}
+            eyebrow="LECTURER WORKLOAD SURVEY"
             title={`${survey.courseCode} · ${survey.courseName}`}
             subtitle={`Intake ${survey.intake}. Part 1 is about the timetable and your time, part 2 about how hard the course is. The course team uses both to improve the semester plan.`}
             stats={survey.deadline ? [{ value: fmtDateTime(survey.deadline), label: "CLOSES" }] : undefined}
@@ -92,9 +91,8 @@ export default function PublicSurveyPage() {
           <div className="card flex items-start gap-3 px-5 py-4 text-sm text-slate-600">
             <ShieldCheck className="mt-0.5 size-5 shrink-0 text-emerald-600" />
             <p>
-              <b>Anonymous.</b> Only your answers and the group “{groupLabel.toLowerCase()}” are stored, with no name, ID, email or IP address.
-              Results are shown only in aggregate, and never for groups with too few responses.
-              {survey.group === "lecturer" && " Your sign-in is used only to let you answer once; it is not saved with your answers."}
+              <b>Anonymous.</b> Only your answers and the group “lecturer” are stored, with no name, ID, email or IP address.
+              Results are shown only in aggregate, and never with too few responses. Your sign-in is used only to let you answer once; it is not saved with your answers.
             </p>
           </div>
         )}

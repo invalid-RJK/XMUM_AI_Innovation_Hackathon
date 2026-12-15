@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronRight, Eye, EyeOff } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import { api } from "../api/apiClient";
 import { ROLE_LABELS, signIn } from "../state/sessionStore";
 import type { SignInOptions, StaffUser } from "../types/domain";
@@ -19,7 +19,7 @@ export function safeNext(next: string | null): string {
 /**
  * Staff sign-in (admin, lecturer, head of department, registrar). Layout follows
  * sign-in-page-template.png; colours and type follow the dashboard design system.
- * Students never sign in; the demo-account quick fill appears only when the backend
+ * The demo-account quick fill appears only when the backend
  * allows it (never on a public deployment).
  */
 export default function SignInPage() {
@@ -65,7 +65,7 @@ export default function SignInPage() {
             <p
               className={`mx-auto mt-6 max-w-sm text-sm leading-relaxed text-white/80 ${taglineVisible ? "animate-rise-in" : "invisible"}`}
             >
-              Listen to students and lecturers, find the overloaded weeks, and propose a fairer semester before it
+              Listen to lecturers, find the overloaded weeks, and propose a fairer semester before it
               starts hurting.
             </p>
           </div>
@@ -125,16 +125,6 @@ export default function SignInPage() {
                 </div>
               </div>
             )}
-            <Link
-              to="/surveys"
-              className="mt-6 flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3 text-sm hover:bg-slate-50"
-            >
-              <span>
-                <span className="block font-semibold">Student?</span>
-                <span className="text-slate-500">Answer an open workload survey. No sign-in, fully anonymous.</span>
-              </span>
-              <ChevronRight className="size-4 shrink-0 text-slate-400" />
-            </Link>
           </form>
         </div>
       </div>

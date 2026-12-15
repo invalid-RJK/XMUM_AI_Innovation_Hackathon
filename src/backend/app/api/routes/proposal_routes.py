@@ -16,6 +16,7 @@ from app.models import (
     AuditLog,
     Course,
     Inquiry,
+    InquiryStatus,
     LlmCall,
     ProposalChange,
     ProposalReview,
@@ -36,7 +37,15 @@ from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import FINAL_EXAM_ID, ensure_assessment_plan, mark_changed, move_assessment
 from app.services.proposal.schedule_constraint_validator import split_due
 from app.services.proposal.schedule_proposer import ITEM_HOURS
-from app.services.workflow.approval_workflow import EDITABLE_STATUSES, WorkflowError, apply_transition, can_edit, can_view
+from app.services.workflow.approval_workflow import (
+    EDITABLE_STATUSES,
+    WorkflowError,
+    allowed_transitions,
+    apply_transition,
+    can_edit,
+    can_view,
+    stage_owner,
+)
 
 router = APIRouter(prefix="/api/proposals", tags=["proposals"])
 
@@ -64,6 +73,32 @@ def _claim_edit(session: Session, proposal: ScheduleProposal, expected: str) -> 
     if claimed != 1:
         session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "This proposal was changed or submitted in the meantime. Reload the page and try again.")
+
+
+@router.get("")
+def closed_inquiry_plans(session: Session = Depends(get_session), user: StaffUser = AnyStaff):
+    """Shared Plans: every closed inquiry this role may see, with its place in the approval workflow.
+    `status` is null while the plan is still being drafted. Lecturers get only plans at their own stage."""
+    rows = session.exec(
+        select(Inquiry, Course, ScheduleProposal)
+        .join(Course, Course.code == Inquiry.course_code)
+        .outerjoin(ScheduleProposal, ScheduleProposal.inquiry_id == Inquiry.id)
+        .where(Inquiry.status == InquiryStatus.CLOSED)
+    ).all()
+    out = []
+    for inquiry, course, p in rows:
+        visible = can_view(p.status, user.role) if p else user.role != StaffRole.LECTURER
+        if not visible:
+            continue
+        out.append({
+            "inquiryId": inquiry.id, "courseCode": course.code, "courseName": course.name, "intake": inquiry.intake,
+            "status": p.status.value if p else None, "revision": p.revision if p else 1,
+            "changedWeeks": sum(1 for w in p.document.get("weeks", []) if w.get("changed")) if p else 0,
+            "stageOwner": stage_owner(p.status) if p else None,
+            "myTurn": bool(p and allowed_transitions(p.status, user.role)),
+            "updatedAt": p.updated_at if p else inquiry.closed_at,
+        })
+    return sorted(out, key=lambda x: x["updatedAt"] or "", reverse=True)
 
 
 @router.get("/pending-review")
