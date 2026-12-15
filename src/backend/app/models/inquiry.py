@@ -50,6 +50,7 @@ class SurveyQuestion(SQLModel, table=True):
     inquiry_id: str = Field(foreign_key="inquiry.id", index=True)
     group: RespondentGroup
     position: int
+    part: str = "timetable"  # survey part: "timetable" (time and assessments) | "difficulty" (the course itself)
     key: str
     prompt: str
     kind: str  # "week_grid" | "likert" | "number" | "text"

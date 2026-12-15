@@ -12,6 +12,8 @@ Vercel's function limit. Any failure raises `LLMFailed`; callers then use their 
 
 import json
 import logging
+import os
+import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -34,8 +36,25 @@ MODELS_WITH_SERVER_FALLBACK = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-o
 MIN_REQUEST_SECONDS = 15.0
 
 
+_SECRET_NAMES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BLOB_READ_WRITE_TOKEN", "CRON_SECRET", "LA_SECRET_KEY", "DATABASE_URL")
+_KEY_SHAPES = re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}|Bearer\s+[A-Za-z0-9._\-]{12,}|postgres(?:ql)?://\S+", re.I)
+
+
+def scrub(text: str) -> str:
+    """Remove anything that looks like a credential from text that is logged or stored (SDK errors echo requests)."""
+    for name in _SECRET_NAMES:
+        value = os.environ.get(name, "").strip()
+        if len(value) >= 8:
+            text = text.replace(value, "[secret]")
+    return _KEY_SHAPES.sub("[secret]", text)
+
+
 class LLMFailed(Exception):
-    """Claude could not produce a usable answer (error, refusal, invalid output, no time left)."""
+    """Claude could not produce a usable answer (error, refusal, invalid output, no time left).
+    The message is scrubbed of credentials: it is logged and stored."""
+
+    def __init__(self, message: object = ""):
+        super().__init__(scrub(str(message)))
 
 
 _calls: ContextVar[list[LlmCall] | None] = ContextVar("llm_calls", default=None)
@@ -106,7 +125,7 @@ class ClaudeAgent:
                 error: str = "", usage: Any = None, started: float = 0.0) -> None:
         call = LlmCall(
             task=task, model=model, status=status, request=_jsonable(request),
-            response=_jsonable(response) if response is not None else {}, error=error[:2000],
+            response=_jsonable(response) if response is not None else {}, error=scrub(error)[:2000],
             # Total input, cached parts included: with prompt caching `input_tokens` alone only counts
             # what comes after the last cache breakpoint.
             input_tokens=sum(int(getattr(usage, f, 0) or 0)
@@ -117,7 +136,7 @@ class ClaudeAgent:
         calls = _calls.get()
         if calls is not None:
             calls.append(call)
-        log.info("claude %s %s %s (%sms)%s", task, model, status, call.duration_ms, f": {error[:200]}" if error else "")
+        log.info("claude %s %s %s (%sms)%s", task, model, status, call.duration_ms, f": {scrub(error)[:200]}" if error else "")
 
     def _client(self):
         return self.client.with_options(timeout=self._timeout())

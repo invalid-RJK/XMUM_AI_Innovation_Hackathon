@@ -60,13 +60,14 @@ def list_inquiries(session: Session = Depends(get_session), _: StaffUser = Inqui
 def create_inquiries(body: InquiryCreateIn, session: Session = Depends(get_session), user: StaffUser = InquiryManagers):
     created = []
     agent = get_agent_llm()
-    for code in dict.fromkeys(body.course_codes):
+    codes = list(dict.fromkeys(body.course_codes))
+    if unknown := [c for c in codes if not session.get(Course, c)]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown course {', '.join(unknown)}.")
+    for code in codes:
         course = session.get(Course, code)
-        if not course:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown course {code}.")
         with llm_session(session, "course", code):  # Claude drafts the questions; an admin approves them
             created.append(create_inquiry(session, course, body.intake, list(body.audiences), user.email, agent))
-    session.commit()
+        session.commit()  # one course at a time: the next draft must not hold this one's write lock
     return [inquiry_json(session, i) for i in created]
 
 
@@ -163,7 +164,7 @@ def questions(inquiry_id: str, session: Session = Depends(get_session), _: Staff
     ).all()
     out: dict[str, list] = {"student": [], "lecturer": []}
     for q in rows:
-        out[q.group.value].append({"key": q.key, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required})
+        out[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required})
     return out
 
 
@@ -179,7 +180,8 @@ def simulate_responses(inquiry_id: str, body: SimulateIn, session: Session = Dep
     if body.group not in inquiry.audiences:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"This inquiry does not survey {body.group}s.")
     course = session.get(Course, inquiry.course_code)
-    for answers in simulate_answers(course, body.group, body.count, random.Random()):
+    asked = questions(inquiry_id, session)[body.group]
+    for answers in simulate_answers(course, body.group, body.count, random.Random(), asked):
         session.add(SurveyResponse(inquiry_id=inquiry.id, group=RespondentGroup(body.group), answers=answers, submitted_at=now_iso()))
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="simulated_responses", actor=user.email,
                  detail={"group": body.group, "count": body.count})

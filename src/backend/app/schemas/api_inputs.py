@@ -120,6 +120,69 @@ class DocumentPatch(CamelModel):
 
 class ProposalDocumentIn(CamelModel):
     document: DocumentPatch
+    updated_at: str | None = None  # the version being edited, so a stale page cannot overwrite a newer one
+
+
+class SendReviewIn(CamelModel):
+    """A lecturer's decision on a proposed plan and the staff accounts the reviewed plan is sent to."""
+
+    recipients: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["approve", "request_revision", "reject"]
+    comment: str = Field(default="", max_length=4000)
+
+
+AssessmentKind = Literal["quiz", "assignment", "midterm", "presentation", "final_project", "final_exam"]
+
+
+class AssessmentSourceIn(CamelModel):
+    """The reviewed plan of an uploaded proposed syllabus. Empty: use what the portal has for the course."""
+
+    plan: list[PlanWeekIn] = Field(default=[], max_length=60)
+    dates: dict[str, str] = Field(default={}, max_length=200)
+    filename: str | None = Field(default=None, max_length=300)
+    upload_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")  # deleted unless a course keeps the file
+
+
+class AssessmentQuestionIn(CamelModel):
+    question: str = Field(max_length=4000)
+    answer: str = Field(max_length=8000)
+    marks: int = Field(ge=0, le=1000)
+
+
+class AssessmentCriterionIn(CamelModel):
+    name: str = Field(max_length=200)
+    description: str = Field(max_length=1000)
+    marks: int = Field(ge=0, le=1000)
+
+
+class AssessmentItemIn(CamelModel):
+    id: str = Field(max_length=20)
+    name: str = Field(min_length=1, max_length=200)
+    kind: AssessmentKind
+    week: int | None = Field(default=None, ge=1)
+    date: str = Field(default="", max_length=40)
+    weight: float = Field(ge=0, le=100, allow_inf_nan=False)
+    marks: int = Field(ge=1, le=1000)
+    minutes: int | None = Field(default=None, ge=1, le=600)
+    instructions: str = Field(default="", max_length=4000)
+    scope: list[str] = Field(default=[], max_length=60)
+    questions: list[AssessmentQuestionIn] = Field(max_length=60)
+    criteria: list[AssessmentCriterionIn] = Field(max_length=20)
+
+
+class AssessmentItemsIn(CamelModel):
+    items: list[AssessmentItemIn] = Field(max_length=40)
+    updated_at: str  # the version being edited, so two people cannot overwrite each other
+
+
+class AssessmentKindIn(CamelModel):
+    kind: AssessmentKind
+
+
+class AssessmentActionIn(CamelModel):
+    action: Literal["submit", "approve", "request_changes"]
+    comment: str = Field(default="", max_length=4000)
+    updated_at: str
 
 
 class ProposalActionIn(CamelModel):

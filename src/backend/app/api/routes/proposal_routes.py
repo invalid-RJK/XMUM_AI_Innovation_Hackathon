@@ -1,5 +1,6 @@
 """Proposals: view, edit (human), approval workflow, export, audit trail."""
 
+import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -7,7 +8,7 @@ from fastapi.responses import Response
 from sqlmodel import Session, delete, select, update
 
 from app.api.dependencies import AnyStaff, Lecturers
-from app.api.serializers import proposal_json
+from app.api.serializers import proposal_json, user_json
 from app.core.audit import record_audit
 from app.core.database import get_session
 from app.core.time_utils import now_iso
@@ -20,19 +21,22 @@ from app.models import (
     ProposalReview,
     ProposalStatus,
     ScheduleProposal,
+    SharedPlan,
+    SharedPlanRecipient,
     StaffRole,
     StaffUser,
 )
-from app.schemas.api_inputs import DocumentPatch, ProposalActionIn, ProposalDocumentIn
+from app.schemas.api_inputs import DocumentPatch, ProposalActionIn, ProposalDocumentIn, SendReviewIn
+from app.services.analysis.survey_insights import hard_topics
 from app.services.export.syllabus_docx_writer import build_docx
 from app.services.export.syllabus_pdf_writer import build_pdf
-from app.services.lifecycle.inquiry_lifecycle import draft_schedule, evaluate_inquiry
+from app.services.lifecycle.inquiry_lifecycle import draft_schedule, evaluate_inquiry, inquiry_insights
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import FINAL_EXAM_ID, ensure_assessment_plan, mark_changed, move_assessment
 from app.services.proposal.schedule_constraint_validator import split_due
 from app.services.proposal.schedule_proposer import ITEM_HOURS
-from app.services.workflow.approval_workflow import WorkflowError, apply_transition, can_edit, can_view
+from app.services.workflow.approval_workflow import EDITABLE_STATUSES, WorkflowError, apply_transition, can_edit, can_view
 
 router = APIRouter(prefix="/api/proposals", tags=["proposals"])
 
@@ -45,6 +49,21 @@ def _get(session: Session, proposal_id: str, user: StaffUser) -> ScheduleProposa
     if not proposal or not can_view(proposal.status, user.role):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found.")
     return proposal
+
+
+def _claim_edit(session: Session, proposal: ScheduleProposal, expected: str) -> None:
+    """A new document may only replace the one it was based on, and only while nobody is reviewing it:
+    an agent revision takes minutes, and the proposal can be submitted or edited meanwhile."""
+    claimed = session.exec(
+        update(ScheduleProposal)
+        .where(ScheduleProposal.id == proposal.id, ScheduleProposal.status.in_(EDITABLE_STATUSES),
+               ScheduleProposal.updated_at == expected)
+        .values(updated_at=now_iso())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if claimed != 1:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "This proposal was changed or submitted in the meantime. Reload the page and try again.")
 
 
 @router.get("/pending-review")
@@ -83,6 +102,7 @@ def edit_document(proposal_id: str, body: ProposalDocumentIn, session: Session =
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can edit, and only before review or after a revision request.")
     course = session.get(Course, session.get(Inquiry, proposal.inquiry_id).course_code)
     document = _merge_document(ensure_assessment_plan(proposal.document, course), body.document)
+    _claim_edit(session, proposal, body.updated_at or proposal.updated_at)
     proposal.document = document
     proposal.updated_at = now_iso()
     session.add(proposal)
@@ -103,24 +123,27 @@ def revise_with_agent(proposal_id: str, session: Session = Depends(get_session),
     agent = get_agent_llm()
     if agent is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The AI agent is not configured (no API key). Edit the syllabus manually.")
+    expected = proposal.updated_at
     inquiry = session.get(Inquiry, proposal.inquiry_id)
     course = session.get(Course, inquiry.course_code)
-    decisions, _ = evaluate_inquiry(session, inquiry, course)
-    if not any(d.fired for d in decisions):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The overload threshold was not reached, so there is nothing for the agent to rebalance.")
+    decisions, answers = evaluate_inquiry(session, inquiry, course)
+    insights = inquiry_insights(session, inquiry, course, decisions, answers)
+    if not any(d.fired for d in decisions) and not hard_topics(insights):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No week was rated overloaded and no topic hard, so there is nothing for the agent to rebalance.")
     reviews = session.exec(
         select(ProposalReview).where(ProposalReview.proposal_id == proposal.id, ProposalReview.comment != "")
         .order_by(ProposalReview.id.desc())
     ).all()
     comments = [{"role": r.actor_role, "comment": r.comment} for r in reviews if r.action in ("request_revision", "reject")][:5]
     with llm_session(session, "proposal", proposal.id):
-        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, comments)
+        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, comments, insights)
     if method != "llm":
         session.commit()  # keep the audit record of the failed attempt
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The agent could not produce a revision this time. Try again or edit manually.")
+    _claim_edit(session, proposal, expected)
     proposal.document = draft.document
     proposal.summary = draft.summary
-    proposal.analysis = proposal.analysis | {"validatorWarnings": draft.warnings, "proposalMethod": method}
+    proposal.analysis = proposal.analysis | {"validatorWarnings": draft.warnings, "proposalMethod": method, "survey": insights}
     proposal.updated_at = now_iso()
     session.exec(delete(ProposalChange).where(ProposalChange.proposal_id == proposal.id))
     for m in draft.moves:
@@ -153,9 +176,16 @@ def llm_calls(proposal_id: str, session: Session = Depends(get_session), user: S
 @router.post("/{proposal_id}/actions")
 def act(proposal_id: str, body: ProposalActionIn, session: Session = Depends(get_session), user: StaffUser = AnyStaff):
     proposal = _get(session, proposal_id, user)
+    _transition(session, proposal, user, body.action, body.comment)
+    session.commit()
+    return proposal_json(session, proposal, user)
+
+
+def _transition(session: Session, proposal: ScheduleProposal, user: StaffUser, action: str, comment: str) -> None:
+    """One human step of the approval workflow. Caller commits."""
     before = proposal.status
     try:
-        after = apply_transition(before, user.role, body.action, body.comment)
+        after = apply_transition(before, user.role, action, comment)
     except WorkflowError as e:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
     # Atomic claim: of two simultaneous actions, only the one that still sees `before` wins.
@@ -169,17 +199,47 @@ def act(proposal_id: str, body: ProposalActionIn, session: Session = Depends(get
         session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Someone else just acted on this proposal. Reload and try again.")
     proposal.status = after
-    if body.action == "submit" and before == ProposalStatus.REVISION_REQUESTED:
+    if action == "submit" and before == ProposalStatus.REVISION_REQUESTED:
         proposal.revision += 1
     proposal.updated_at = now_iso()
     session.add(proposal)
     session.add(ProposalReview(proposal_id=proposal.id, from_status=before.value, to_status=after.value,
-                               action=body.action, actor_email=user.email, actor_role=user.role.value,
-                               comment=body.comment.strip(), created_at=now_iso()))
-    record_audit(session, entity="proposal", entity_id=proposal.id, action=body.action, actor=user.email,
+                               action=action, actor_email=user.email, actor_role=user.role.value,
+                               comment=comment.strip(), created_at=now_iso()))
+    record_audit(session, entity="proposal", entity_id=proposal.id, action=action, actor=user.email,
                  detail={"from": before.value, "to": after.value})
+
+
+@router.get("/{proposal_id}/participants")
+def participants(proposal_id: str, session: Session = Depends(get_session), user: StaffUser = Lecturers):
+    """Staff a lecturer can send the reviewed plan to: everyone with an account except themselves."""
+    _get(session, proposal_id, user)
+    staff = session.exec(select(StaffUser).where(StaffUser.email != user.email).order_by(StaffUser.name)).all()
+    return [user_json(u) for u in staff]
+
+
+@router.post("/{proposal_id}/send-review", status_code=201)
+def send_review(proposal_id: str, body: SendReviewIn, session: Session = Depends(get_session), user: StaffUser = Lecturers):
+    """Record the lecturer's decision and send the reviewed plan to the chosen participants, in one transaction."""
+    proposal = _get(session, proposal_id, user)
+    wanted = {e.strip().lower() for e in body.recipients}
+    people = [u for u in session.exec(select(StaffUser).order_by(StaffUser.name)) if u.email.lower() in wanted and u.email != user.email]
+    if len(people) != len(wanted):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose recipients from the list of participants.")
+    course = session.get(Course, session.get(Inquiry, proposal.inquiry_id).course_code)
+    document, revision = ensure_assessment_plan(proposal.document, course), proposal.revision
+    _transition(session, proposal, user, body.action, body.comment)
+    plan = SharedPlan(id=uuid.uuid4().hex[:10], proposal_id=proposal.id, revision=revision, sender_email=user.email,
+                      sender_name=user.name, decision=body.action, comment=body.comment.strip(), document=document,
+                      created_at=now_iso())
+    session.add(plan)
+    session.flush()  # parent row first (foreign keys)
+    for person in people:
+        session.add(SharedPlanRecipient(shared_plan_id=plan.id, email=person.email, name=person.name))
+    record_audit(session, entity="proposal", entity_id=proposal.id, action="plan_sent", actor=user.email,
+                 detail={"recipients": [p.email for p in people], "decision": body.action})
     session.commit()
-    return proposal_json(session, proposal, user)
+    return {"id": plan.id, "recipients": len(people)}
 
 
 @router.get("/{proposal_id}/export")
@@ -205,18 +265,20 @@ def export(proposal_id: str, format: Literal["docx", "pdf"] = Query(...), sessio
 @router.get("/{proposal_id}/audit")
 def audit_trail(proposal_id: str, session: Session = Depends(get_session), user: StaffUser = AnyStaff):
     proposal = _get(session, proposal_id, user)
+    wanted = (AuditLog.entity == "proposal") & (AuditLog.entity_id == proposal.id)
+    if user.role != StaffRole.LECTURER:  # lecturers never see inquiries
+        wanted |= (AuditLog.entity == "inquiry") & (AuditLog.entity_id == proposal.inquiry_id)
     rows = session.exec(
         select(AuditLog)
-        .where(
-            ((AuditLog.entity == "proposal") & (AuditLog.entity_id == proposal.id))
-            | ((AuditLog.entity == "inquiry") & (AuditLog.entity_id == proposal.inquiry_id))
-        )
+        .where(wanted)
         .order_by(AuditLog.id)
     ).all()
     return [{"entity": r.entity, "action": r.action, "actor": r.actor, "detail": r.detail, "createdAt": r.created_at} for r in rows]
 
 
 def _week_changed(w: dict[str, Any]) -> bool:
+    if w["topic"] != w.get("originalTopic", w["topic"]):
+        return True
     due = sorted(x.lower() for x in split_due(w.get("due", "")))
     return due != sorted(x.lower() for x in split_due(w.get("originalDue", ""))) or w["hours"] != w["originalHours"]
 
@@ -236,6 +298,8 @@ def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, 
             value = incoming[key]
             if key in ("objectives", "texts"):
                 value = [x.strip() for x in value if x.strip()]
+            if key == "courseName" and not value.strip():
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "The course needs a name.")
             doc[key] = value
     incoming_weeks = {w.id: w.model_dump(exclude_none=True) for w in patch.weeks}
     weeks = []
@@ -246,6 +310,8 @@ def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, 
         for key in EDITABLE_WEEK_FIELDS:
             if key in changes:
                 w[key] = changes[key] if key == "hours" else changes[key].strip()
+        if "topic" in changes and not w["topic"]:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Week {w['week']} needs a topic.")
         weeks.append(w)
 
     assessments = [dict(a) for a in current["assessments"]]

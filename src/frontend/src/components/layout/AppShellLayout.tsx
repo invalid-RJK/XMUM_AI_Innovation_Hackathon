@@ -1,22 +1,30 @@
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { BookOpenText, ClipboardList, GraduationCap, LogOut, MessageSquareText } from "lucide-react";
+import { BookOpenText, ClipboardList, FileCheck2, GraduationCap, Inbox, LogOut, Menu, MessageSquareText, X } from "lucide-react";
 import { isLecturer, ROLE_LABELS, signOut, useSession } from "../../state/sessionStore";
 
+const SHARED_PLANS = { to: "/shared-plans", label: "Shared Plans", icon: Inbox, match: (p: string) => p.startsWith("/shared-plans") };
 const STAFF_NAV = [
   { to: "/", label: "Course Inquiries", icon: ClipboardList, match: (p: string) => p === "/" || p.startsWith("/syllabus") },
-  { to: "/courses", label: "Course Syllabi", icon: BookOpenText, match: (p: string) => p.startsWith("/courses") },
+  { to: "/assessments", label: "Course Assessments", icon: BookOpenText, match: (p: string) => p.startsWith("/assessments") },
+  SHARED_PLANS,
 ];
 /** Lecturers only answer open surveys and review proposals at their stage: no inquiry pages. */
 const LECTURER_NAV = [
-  { to: "/", label: "My Surveys", icon: MessageSquareText, match: (p: string) => p === "/" || p.startsWith("/syllabus") },
+  { to: "/", label: "My Surveys", icon: MessageSquareText, match: (p: string) => p === "/" },
+  { to: "/reviews", label: "Plan Review", icon: FileCheck2, match: (p: string) => p.startsWith("/reviews") },
+  SHARED_PLANS,
 ];
 
 function breadcrumb(pathname: string, lecturer: boolean): { label: string; to?: string }[] {
   const home = lecturer ? "My Surveys" : "Course Inquiries";
+  if (pathname.startsWith("/shared-plans")) return [{ label: "Shared Plans" }];
+  if (pathname.startsWith("/reviews")) return [{ label: home, to: "/" }, { label: "Plan Review" }];
   if (pathname.startsWith("/syllabus")) return [{ label: home, to: "/" }, { label: "Proposed Syllabus" }];
   if (lecturer) return [{ label: home }];
-  if (pathname === "/courses/upload") return [{ label: "Course Syllabi", to: "/courses" }, { label: "Upload Syllabus" }];
-  if (pathname.startsWith("/courses")) return [{ label: "Course Syllabi" }];
+  if (pathname === "/assessments/upload") return [{ label: "Course Assessments", to: "/assessments" }, { label: "Upload Proposed Syllabus" }];
+  if (pathname.startsWith("/assessments/")) return [{ label: "Course Assessments", to: "/assessments" }, { label: pathname.split("/")[2] }];
+  if (pathname === "/assessments") return [{ label: "Course Assessments" }];
   return [{ label: "Course Inquiries" }];
 }
 
@@ -26,10 +34,16 @@ export default function AppShellLayout() {
   const { pathname } = useLocation();
   const lecturer = isLecturer(session?.user.role);
   const nav = lecturer ? LECTURER_NAV : STAFF_NAV;
+  const [menuOpen, setMenuOpen] = useState(false); // small screens only
+  useEffect(() => setMenuOpen(false), [pathname]);
 
   return (
     <div className="flex min-h-screen">
-      <aside className="fixed inset-y-0 left-0 flex w-64 flex-col bg-navy-950 px-4 py-5 text-white">
+      {menuOpen && <div className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden" onClick={() => setMenuOpen(false)} />}
+      <aside
+        id="main-menu"
+        className={`fixed inset-y-0 left-0 z-30 w-64 flex-col bg-navy-950 px-4 py-5 text-white lg:flex ${menuOpen ? "flex" : "hidden"}`}
+      >
         <BrandMark />
 
         <p className="mt-7 px-3 text-[11px] font-semibold tracking-widest text-white/50">MAIN</p>
@@ -61,8 +75,17 @@ export default function AppShellLayout() {
         </div>
       </aside>
 
-      <div className="ml-64 min-w-0 flex-1">
-        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 px-8 py-4 text-sm backdrop-blur">
+      <div className="min-w-0 flex-1 lg:ml-64">
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 px-4 py-4 text-sm backdrop-blur lg:px-8">
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            aria-label="Menu"
+            aria-expanded={menuOpen}
+            aria-controls="main-menu"
+            className="mr-3 inline-grid size-8 place-items-center rounded-lg border border-slate-200 align-middle lg:hidden"
+          >
+            {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+          </button>
           <span className="text-slate-500">MomosaAI</span>
           {breadcrumb(pathname, lecturer).map((c) => (
             <span key={c.label}>
@@ -75,7 +98,7 @@ export default function AppShellLayout() {
             </span>
           ))}
         </header>
-        <main className="px-8 py-8">
+        <main className="px-4 py-6 lg:px-8 lg:py-8">
           <Outlet />
         </main>
       </div>

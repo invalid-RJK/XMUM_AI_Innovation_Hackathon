@@ -11,7 +11,7 @@ from app.core.config import settings
 
 def _make_engine():
     if settings.is_sqlite:
-        engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
+        engine = create_engine(settings.database_url, connect_args={"check_same_thread": False, "timeout": 20})
 
         @event.listens_for(engine, "connect")
         def _enforce_foreign_keys(dbapi_conn, _):  # behave like Postgres, so FK mistakes show up locally
@@ -33,13 +33,16 @@ _ADDED_COLUMNS = [
     ("inquiry", "questions_approved_by", "VARCHAR"),
     ("course", "classes_per_week", "INTEGER NOT NULL DEFAULT 2"),
     ("course", "class_minutes", "INTEGER NOT NULL DEFAULT 90"),
+    ("surveyquestion", "part", "VARCHAR NOT NULL DEFAULT 'timetable'"),
 ]
 
 
 def create_tables() -> None:
     import app.models  # noqa: F401  (registers tables)
 
-    SQLModel.metadata.create_all(engine)
+    with engine.begin() as conn:
+        _lock_migration(conn)  # new tables too: two instances must not both run CREATE TABLE
+        SQLModel.metadata.create_all(conn)
     _add_missing_columns()
     _add_unique_indexes()
 

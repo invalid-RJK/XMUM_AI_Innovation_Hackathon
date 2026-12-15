@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 EXAM = re.compile(r"\bexam", re.I)
+TEST = re.compile(r"\b(quiz|test|exam|mid[\s-]?term|mid[\s-]?semester)\b", re.I)
 MAX_SHIFT_WEEKS = 2
 
 
@@ -16,6 +17,11 @@ def split_due(due: str) -> list[str]:
 def is_fixed_item(item: str) -> bool:
     """Exams have fixed dates and are never moved."""
     return bool(EXAM.search(item))
+
+
+def tests_in(week: dict[str, Any]) -> list[str]:
+    """Quizzes, midterms and exams of a week. They are held in the same class, so a week should have one."""
+    return [i for i in split_due(week.get("due", "")) if TEST.search(i)]
 
 
 @dataclass
@@ -41,6 +47,8 @@ def validate_move(move: Move, weeks: list[dict[str, Any]], *, cap: float, holida
     if move.to_week in holiday_weeks:
         errors.append(f"Week {move.to_week} is a holiday week.")
     target = weeks[move.to_week - 1]
+    if TEST.search(move.item) and len(tests := tests_in(target)) > 1:
+        errors.append(f"Week {move.to_week} would have {len(tests)} tests on the same day ({', '.join(tests)}).")
     if target["hours"] > cap:
         errors.append(f"Week {move.to_week} would exceed the workload cap ({target['hours']}h > {cap}h).")
     return errors
@@ -61,6 +69,8 @@ def check_document(original_plan: list[dict[str, Any]], weeks: list[dict[str, An
         for item in split_due(orig.get("due", "")):
             if is_fixed_item(item) and item.lower() not in [x.lower() for x in split_due(new.get("due", ""))]:
                 warnings.append(f"Exam '{item}' was moved from week {orig['week']}; exam dates are fixed.")
+        if len(tests := tests_in(new)) > max(1, len(tests_in(orig))):
+            warnings.append(f"Week {new['week']} has {len(tests)} tests on the same day ({', '.join(tests)}).")
         if new.get("week") in holiday_weeks and split_due(new.get("due", "")):
             warnings.append(f"Week {new['week']} is a holiday but has deliverables.")
     total_before = round(sum(float(w.get("hours", 0)) for w in original_plan), 1)

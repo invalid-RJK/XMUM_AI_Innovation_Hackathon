@@ -33,7 +33,7 @@ def main() -> None:
         raise SystemExit(1) from e
     print(f"OK, {agent.model} drafted {len(answer.questions)} questions:")
     for q in answer.questions:
-        print(f"  [{q.kind}] {q.key}: {q.prompt}")
+        print(f"  [{q.part}/{q.kind}] {q.key}: {q.prompt}")
 
 
 if __name__ == "__main__":

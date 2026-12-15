@@ -1,3 +1,4 @@
+from app.models.assessment_plan import AssessmentPlan, AssessmentPlanReview, AssessmentPlanStatus
 from app.models.collection import LecturerParticipation, SubmissionThrottle
 from app.models.course import Course
 from app.models.llm_call import LlmCall
@@ -10,9 +11,13 @@ from app.models.proposal import (
     ScheduleProposal,
     TriggerEvent,
 )
+from app.models.shared_plan import SharedPlan, SharedPlanRecipient
 from app.models.staff_user import StaffRole, StaffUser
 
 __all__ = [
+    "AssessmentPlan",
+    "AssessmentPlanReview",
+    "AssessmentPlanStatus",
     "AuditLog",
     "Course",
     "Inquiry",
@@ -24,6 +29,8 @@ __all__ = [
     "ProposalStatus",
     "RespondentGroup",
     "ScheduleProposal",
+    "SharedPlan",
+    "SharedPlanRecipient",
     "StaffRole",
     "StaffUser",
     "SubmissionThrottle",

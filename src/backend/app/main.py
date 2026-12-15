@@ -11,10 +11,12 @@ from sqlmodel import Session
 
 from app.api.routes import (
     auth_routes,
+    course_assessment_routes,
     course_routes,
     inquiry_routes,
     proposal_routes,
     public_survey_routes,
+    shared_plan_routes,
     system_routes,
 )
 from app.core.config import settings
@@ -45,7 +47,8 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="MomosaAI API", version="0.3.0", lifespan=lifespan)
 
 for router in (auth_routes.router, course_routes.router, inquiry_routes.router, public_survey_routes.router,
-               public_survey_routes.lecturer_router, proposal_routes.router, system_routes.router):
+               public_survey_routes.lecturer_router, proposal_routes.router,
+               shared_plan_routes.router, course_assessment_routes.router, system_routes.router):
     app.include_router(router)
 
 
@@ -59,6 +62,15 @@ async def close_expired_on_request(request: Request, call_next):
         except Exception:  # never fail the request because of the sweep
             log.exception("On-request deadline sweep failed")
     return await call_next(request)
+
+
+@app.middleware("http")
+async def private_responses(request: Request, call_next):
+    """API answers hold staff-only data and exam answers: never cached, never guessed to be another type."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
 
 
 @app.get("/api/health")

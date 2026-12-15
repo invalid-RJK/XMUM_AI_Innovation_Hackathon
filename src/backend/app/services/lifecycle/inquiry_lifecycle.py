@@ -1,7 +1,7 @@
 """Inquiry lifecycle: planned -> ongoing -> closed, and the closing pipeline.
 
-Closing runs: Trigger Engine (step 4) -> Analyzer (step 5) -> Proposer (step 6)
-and stores a ScheduleProposal in status PROPOSED. Nothing is ever applied
+Closing runs: Trigger Engine (step 4) -> Analyzer (step 5) -> Proposer (step 6: deadlines,
+weekly topics, assessment plan) and stores a ScheduleProposal in status PROPOSED. Nothing is ever applied
 automatically; the approval workflow (step 7) is entirely human.
 """
 
@@ -15,7 +15,7 @@ from sqlmodel import Session, select, update
 
 from app.core.audit import record_audit
 from app.core.security import new_public_token
-from app.core.time_utils import now_iso, parse_iso, utc_now
+from app.core.time_utils import now_iso, parse_iso, to_iso, utc_now
 from app.models import (
     Course,
     Inquiry,
@@ -28,11 +28,13 @@ from app.models import (
     TriggerEvent,
 )
 from app.services.analysis.feedback_analyzer import analyze_feedback
+from app.services.analysis.survey_insights import survey_insights
 from app.services.llm.claude_agent import LLMFailed, llm_session
 from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import add_assessment_plan
 from app.services.proposal.claude_proposer import propose_with_claude
 from app.services.proposal.schedule_proposer import ProposalDraft, propose_schedule
+from app.services.proposal.topic_planner import plan_topics, topic_summary
 from app.services.survey.question_set_builder import design_question_set, normalize_question_set
 from app.services.trigger.overload_trigger_engine import (
     TriggerConfig,
@@ -53,6 +55,7 @@ def create_inquiry(session: Session, course: Course, intake: str, audiences: lis
                    agent: Any | None = None) -> Inquiry:
     """Create a planned inquiry with a drafted question set per group (Claude if available).
     The questions must be reviewed and approved by an admin before the inquiry can launch."""
+    drafts, source = _design_questions(course, audiences, agent)
     inquiry = Inquiry(
         id=uuid.uuid4().hex[:10],
         course_code=course.code,
@@ -67,23 +70,23 @@ def create_inquiry(session: Session, course: Course, intake: str, audiences: lis
     )
     session.add(inquiry)
     session.flush()  # parent row first: Postgres enforces foreign keys (SQLite does not by default)
-    inquiry.questions_source = _draft_questions(session, inquiry, course, agent)
+    inquiry.questions_source = source
+    for group, questions in drafts.items():
+        _replace_questions(session, inquiry, group, questions)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="created", actor=actor,
                  detail={"course": course.code, "intake": intake, "audiences": inquiry.audiences})
     return inquiry
 
 
-def _draft_questions(session: Session, inquiry: Inquiry, course: Course, agent: Any | None) -> str:
-    sources = set()
+def _design_questions(course: Course, audiences: list[str], agent: Any | None) -> tuple[dict[RespondentGroup, list[dict[str, Any]]], str]:
+    """(questions per group, source). Can take a minute with Claude, so callers write nothing before it returns."""
+    sources, drafts = set(), {}
     for group in (RespondentGroup.STUDENT, RespondentGroup.LECTURER):
-        questions, source = (
-            design_question_set(course, group, agent) if group.value in inquiry.audiences
-            else design_question_set(course, group, None)  # not surveyed: no need to spend a Claude call
-        )
-        if group.value in inquiry.audiences:
+        surveyed = group.value in audiences
+        drafts[group], source = design_question_set(course, group, agent if surveyed else None)  # no Claude call for nobody
+        if surveyed:
             sources.add(source)
-        _replace_questions(session, inquiry, group, questions)
-    return "llm" if sources == {"llm"} else "rule-based" if sources == {"rule-based"} else "mixed"
+    return drafts, "llm" if sources == {"llm"} else "rule-based" if sources == {"rule-based"} else "mixed"
 
 
 def _replace_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, questions: list[dict[str, Any]]) -> None:
@@ -115,7 +118,12 @@ def edit_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, q
 def regenerate_questions(session: Session, inquiry: Inquiry, actor: str, agent: Any | None) -> None:
     _require_planned(inquiry)
     course = session.get(Course, inquiry.course_code)
-    inquiry.questions_source = _draft_questions(session, inquiry, course, agent)
+    drafts, source = _design_questions(course, inquiry.audiences, agent)
+    session.refresh(inquiry)  # it may have been launched while Claude was writing: its questions are fixed then
+    _require_planned(inquiry)
+    for group, questions in drafts.items():
+        _replace_questions(session, inquiry, group, questions)
+    inquiry.questions_source = source
     inquiry.questions_approved_at = inquiry.questions_approved_by = None
     session.add(inquiry)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="questions_regenerated", actor=actor,
@@ -135,7 +143,12 @@ def set_deadline(session: Session, inquiry: Inquiry, deadline_iso: str, actor: s
         raise LifecycleError("This inquiry is closed.")
     if inquiry.status == InquiryStatus.PLANNED and not inquiry.questions_approved_at:
         raise LifecycleError("Review and approve the survey questions before launching this inquiry.")
-    if parse_iso(deadline_iso) <= utc_now():
+    try:
+        deadline = parse_iso(deadline_iso)
+        deadline_iso = to_iso(deadline)
+    except (ValueError, OverflowError):
+        raise LifecycleError("Enter a valid deadline date and time.") from None
+    if deadline <= utc_now():
         raise LifecycleError("The deadline must be in the future.")
     action = "launched" if inquiry.status == InquiryStatus.PLANNED else "deadline_changed"
     if inquiry.status == InquiryStatus.PLANNED:
@@ -166,6 +179,16 @@ def evaluate_inquiry(session: Session, inquiry: Inquiry, course: Course) -> tupl
     return decisions, answers
 
 
+def inquiry_insights(session: Session, inquiry: Inquiry, course: Course, decisions: list[TriggerDecision],
+                     answers: dict[str, list]) -> dict[str, dict[str, Any]]:
+    """Aggregates of both survey parts (timetable and difficulty) for the proposal steps."""
+    questions: dict[str, list[dict[str, Any]]] = {"student": [], "lecturer": []}
+    for q in session.exec(select(SurveyQuestion).where(SurveyQuestion.inquiry_id == inquiry.id).order_by(SurveyQuestion.position)):
+        questions[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt})
+    config = TriggerConfig(inquiry.baseline, inquiry.fraction, inquiry.min_responses)
+    return survey_insights(decisions, answers, questions, [w["week"] for w in course.plan], config)
+
+
 def close_inquiry(session: Session, inquiry: Inquiry, actor: str, agent: Any | None = None) -> ScheduleProposal:
     """Close an ongoing inquiry and draft its proposal. Two phases:
     1. Atomic claim, committed at once: several serverless instances (cron, page loads, the close
@@ -192,18 +215,28 @@ def close_inquiry(session: Session, inquiry: Inquiry, actor: str, agent: Any | N
 
 
 def draft_schedule(course: Course, intake: str, decisions: list[TriggerDecision], agent: Any | None,
-                   reviewer_comments: list[dict[str, str]] | None = None) -> tuple[ProposalDraft, str]:
-    """(draft, method). Claude's tool-use proposer when available and the trigger fired; otherwise
-    (or if Claude fails) the rule-based proposer. Either way the dated assessment plan (scopes, topics,
-    class timing) is then added to the document."""
+                   reviewer_comments: list[dict[str, str]] | None = None,
+                   insights: dict[str, Any] | None = None) -> tuple[ProposalDraft, str]:
+    """(draft, method). The semester timetable first: Claude's tool-use proposer when available and the
+    trigger fired; otherwise (or if Claude fails) the rule-based proposer. Then the weekly topics, from the
+    survey's difficulty part, and the dated assessment plan (scopes, topics, class timing).
+    `method` is the deadline step's, or the topic step's when only the topics had a reason to change."""
     draft, method = None, "rule-based"
-    if agent is not None and any(d.fired for d in decisions):
+    fired = any(d.fired for d in decisions)
+    if agent is not None and fired:
         try:
-            draft, method = propose_with_claude(agent, course, intake, decisions, reviewer_comments), "llm"
+            draft, method = propose_with_claude(agent, course, intake, decisions, reviewer_comments, insights), "llm"
         except LLMFailed as e:
             log.warning("Claude proposer failed (%s); using the rule-based proposer.", e)
     draft = draft or propose_schedule(course, intake, decisions)
-    add_assessment_plan(draft.document, course, draft.moves, agent, reviewer_comments)
+    overloaded = sorted({w for d in decisions if d.fired for w in d.flagged_weeks})
+    topic_method = plan_topics(draft.document, course, overloaded, insights, agent, reviewer_comments)
+    if topic_method:
+        draft.summary = f"{draft.summary} {topic_summary(draft.document, insights)}".strip()
+        draft.triggered = True
+        if not fired:
+            method = topic_method
+    add_assessment_plan(draft.document, course, draft.moves, agent, reviewer_comments, insights)
     return draft, method
 
 
@@ -211,6 +244,11 @@ def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = No
     """Phase 2 of closing: deterministic trigger, analysis, proposal (status PROPOSED). Caller commits."""
     course = session.get(Course, inquiry.course_code)
     decisions, answers = evaluate_inquiry(session, inquiry, course)
+    insights = inquiry_insights(session, inquiry, course, decisions, answers)
+    with llm_session(session, "inquiry", inquiry.id):
+        analysis = analyze_feedback(decisions, answers, len(course.plan), agent, course.plan)
+        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, insights=insights)
+    # Nothing is written before this point: an open write would lock the database during the Claude calls.
     for d in decisions:
         session.add(
             TriggerEvent(
@@ -226,11 +264,9 @@ def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = No
                 created_at=now_iso(),
             )
         )
-    with llm_session(session, "inquiry", inquiry.id):
-        analysis = analyze_feedback(decisions, answers, len(course.plan), agent, course.plan)
-        draft, method = draft_schedule(course, inquiry.intake, decisions, agent)
     analysis["validatorWarnings"] = draft.warnings
     analysis["proposalMethod"] = method
+    analysis["survey"] = insights
 
     proposal = ScheduleProposal(
         id=uuid.uuid4().hex[:10],

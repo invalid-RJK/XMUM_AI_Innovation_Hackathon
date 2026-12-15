@@ -127,15 +127,23 @@ def test_ingest_uses_claude_and_falls_back(tmp_path):
 def test_survey_design_keeps_scored_items(catalog_course):
     course = catalog_course("SOF106")
     designed = DesignedQuestionSet(questions=[
-        {"key": "lab_hours", "kind": "number", "prompt": "Hours per week on labs?", "min": 0, "max": 500},
-        {"key": "uml_clash", "kind": "likert", "prompt": "The UML model and Lab report 1 deadlines clash."},
+        {"key": "lab_hours", "part": "timetable", "kind": "number", "prompt": "Hours per week on labs?", "min": 0, "max": 500},
+        {"key": "uml_hard", "part": "difficulty", "kind": "likert", "prompt": "UML modelling needs knowledge I did not have."},
     ])
     questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=designed))
     keys = [q["key"] for q in questions]
-    assert source == "llm" and keys == ["week_load", "overall_load", "lab_hours", "uml_clash", "comment"]
+    assert source == "llm" and keys == ["week_load", "overall_load", "lab_hours",
+                                         "topic_difficulty", "course_difficulty", "uml_hard", "comment"]
     assert questions[2]["options"] == {"min": 0, "max": 80}  # clamped by code
+    assert [q["part"] for q in questions] == ["timetable"] * 3 + ["difficulty"] * 4
 
-    clash = DesignedQuestionSet(questions=[{"key": "week_load", "kind": "likert", "prompt": "x"}] * 3)
+    # a part Claude leaves out gets the standard questions, so the survey always has both
+    one_part = DesignedQuestionSet(questions=[
+        {"key": f"time_{i}", "part": "timetable", "kind": "likert", "prompt": f"Statement {i}."} for i in range(2)])
+    questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=one_part))
+    assert source == "llm" and "prior_knowledge" in [q["key"] for q in questions if q["part"] == "difficulty"]
+
+    clash = DesignedQuestionSet(questions=[{"key": "week_load", "part": "timetable", "kind": "likert", "prompt": "x"}] * 3)
     questions, source = design_question_set(course, RespondentGroup.STUDENT, agent_with(parse=clash))
     assert source == "rule-based" and all(k in [q["key"] for q in questions] for k in CORE_KEYS)
 
@@ -237,8 +245,8 @@ def _message(content: list[dict], stop_reason: str = "end_turn") -> dict:
 
 def test_real_sdk_structured_request_shape(catalog_course):
     seen: list[dict] = []
-    answer = {"questions": [{"key": "lab_hours", "kind": "number", "prompt": "Lab hours per week?", "min": 0, "max": 20},
-                            {"key": "clash", "kind": "likert", "prompt": "Deadlines clash with other courses.", "min": None, "max": None}]}
+    answer = {"questions": [{"key": "lab_hours", "part": "timetable", "kind": "number", "prompt": "Lab hours per week?", "min": 0, "max": 20},
+                            {"key": "clash", "part": "timetable", "kind": "likert", "prompt": "Deadlines clash with other courses.", "min": None, "max": None}]}
     agent = _sdk_agent([_message([{"type": "text", "text": json.dumps(answer)}])], seen)
     questions, source = design_question_set(catalog_course("SOF106"), RespondentGroup.STUDENT, agent)
     assert source == "llm" and [q["key"] for q in questions][2:4] == ["lab_hours", "clash"]
@@ -268,3 +276,14 @@ def test_real_sdk_tool_loop_round_trip(catalog_course):
     assert second["messages"][2]["content"][0] == {"type": "tool_result", "tool_use_id": "toolu_1",
                                                     "content": second["messages"][2]["content"][0]["content"], "is_error": False}
     assert second["cache_control"] == {"type": "ephemeral"} and all(t["strict"] for t in second["tools"])
+
+
+def test_credentials_are_scrubbed_from_errors(monkeypatch):
+    from app.services.llm.claude_agent import LLMFailed, scrub
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "abcd1234efgh5678")
+    for raw in ("401 key abcd1234efgh5678 rejected", "x-api-key: " + "sk-" + "ant-api03-AAAA_bbbb-cccc", "Authorization: Bearer " + "eyJ" + "hbGciOi.abcdef.123456", "connect postgres" + "ql://u:p@host/db failed"):
+        out = scrub(raw)
+        assert "abcd1234" not in out and "sk-" + "ant-" not in out and "eyJ" + "hbGci" not in out and "u:p@" not in out and "[secret]" in out
+    assert "abcd1234" not in str(LLMFailed("bad key abcd1234efgh5678"))
+    assert scrub("plain timeout") == "plain timeout"

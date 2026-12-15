@@ -107,7 +107,7 @@ export default function SignInPage() {
             {demoAccounts.length > 0 && (
               <div className="mt-7 rounded-xl bg-slate-50 p-4">
                 <p className="label-caps">DEMO ACCOUNTS · PASSWORD {demoPassword}</p>
-                <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-1 lg:grid-cols-2">
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
                   {demoAccounts.map((a) => (
                     <button
                       key={a.email}

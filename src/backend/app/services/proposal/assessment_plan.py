@@ -2,7 +2,7 @@
 
 Turns the deliverables of the (possibly rebalanced) week plan into a dated assessment schedule:
 quizzes, midterms, assignments, the final project and the final exam, each with its date, the scope
-of topics it covers and, for assignments and projects, proposed topics. Class timing (classes per week,
+of topics it covers and proposed topics: assignment tasks, project ideas, or what an exam focuses on. Class timing (classes per week,
 minutes per class) is carried into the document as well.
 
 Placement (which week) is decided by the proposer and its constraint validator, never here. This step
@@ -18,10 +18,12 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models import Course
+from app.services.analysis.survey_insights import SURVEY_READING_RULE, insights_for_prompt
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
 from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 from app.services.proposal.schedule_constraint_validator import split_due
 from app.services.proposal.schedule_proposer import fmt_date, intake_start
+from app.services.proposal.topic_planner import hard_by_week
 
 log = logging.getLogger("momosaai.assessments")
 
@@ -34,6 +36,8 @@ KIND_LABELS = {
 # Weekday offsets (Mon = 0) of the class meetings for N classes per week.
 CLASS_DAYS = {1: [0], 2: [0, 2], 3: [0, 2, 4], 4: [0, 1, 2, 3], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5], 7: list(range(7))}
 SUBMISSION_DAY = 4  # Friday
+# Assessments that carry proposed topics (quizzes are short: their scope is enough).
+WITH_TOPICS = ("midterm", "assignment", "final_project", "final_exam")
 
 _QUIZ = re.compile(r"\b(quiz|test)\b", re.I)
 _MIDTERM = re.compile(r"\b(mid[\s-]?term|mid[\s-]?semester)\b", re.I)
@@ -137,8 +141,19 @@ def _teaching_weeks(weeks: list[dict[str, Any]], first: int, last: int) -> list[
     return [w for w in weeks if first <= w["week"] <= last]
 
 
-def rule_based_details(assessments: list[dict[str, Any]], weeks: list[dict[str, Any]], course: Course) -> None:
-    """Scope, topics and details from the course's own week topics. Used as is when Claude is off or fails."""
+def _exam_topics(covered: list[dict[str, Any]], hard: dict[int, float]) -> list[str]:
+    """Up to three topics an exam focuses on: those respondents find hardest, then the latest ones."""
+    core = [w for w in covered if not _NOT_TOPIC.match(w["topic"])] or covered
+    ranked = sorted(core, key=lambda w: (-hard.get(w["week"], 0.0), -w["week"]))
+    # A topic taught over two weeks counts once.
+    names = dict.fromkeys(re.sub(r" \(part \d\)", "", w["topic"]) for w in ranked)
+    return [f"{name}: key concepts and applied problems" for name in list(names)[:3]]
+
+
+def rule_based_details(assessments: list[dict[str, Any]], weeks: list[dict[str, Any]], course: Course,
+                       hard: dict[int, float] | None = None) -> None:
+    """Scope, topics and details from the course's own week topics; exams focus on the topics the survey
+    shows as hard (`hard`). Used as is when Claude is off or fails."""
     n = len(weeks)
     tests_so_far: list[int] = []
     for a in sorted((x for x in assessments if x["week"]), key=lambda x: x["week"]):
@@ -152,6 +167,8 @@ def rule_based_details(assessments: list[dict[str, Any]], weeks: list[dict[str, 
             a["details"] = (f"{fmt} on weeks {covered[0]['week']}-{covered[-1]['week']}"
                             if len(covered) > 1 else f"{fmt} on week {covered[0]['week']}")
             a["details"] += f", held in the last class of week {wk}."
+            if kind == "midterm":
+                a["topics"] = _exam_topics(covered, hard or {})
             tests_so_far.append(wk)
         elif kind == "assignment":
             earlier = [x["week"] for x in assessments if x["kind"] == "assignment" and x["week"] and x["week"] < wk]
@@ -175,6 +192,7 @@ def rule_based_details(assessments: list[dict[str, Any]], weeks: list[dict[str, 
         if a["kind"] == "final_exam":
             mids = [x["week"] for x in assessments if x["kind"] == "midterm" and x["week"]]
             a["scope"] = [_scope_line(w) for w in weeks if not _NOT_TOPIC.match(w["topic"])] or [_scope_line(w) for w in weeks]
+            a["topics"] = _exam_topics(weeks, hard or {})
             a["details"] = (f"Comprehensive written exam on weeks 1-{n}"
                             + (f", with emphasis on weeks {max(mids) + 1}-{n} (after the midterm)." if mids and max(mids) < n else ".")
                             + " Held in the exam period.")
@@ -185,15 +203,19 @@ SYSTEM = """You write the assessment details of a university course syllabus tha
 The weeks and dates of every assessment are already fixed by the tool: do not change them.
 
 For each assessment give:
-- scope_weeks: the teaching weeks whose topics it covers. A quiz covers the weeks since the previous quiz or
+- scope_weeks: the teaching weeks whose topics it covers. Quizzes and midterms are held in class during their week,
+  so they cover topics up to the week before. A quiz covers the weeks since the previous quiz or
   midterm; a midterm the first half of the course up to its week; the final exam the whole course; an assignment
   the weeks it practises. Never include weeks after the assessment's own week (except for the final exam).
 - topics: for assignments, 1-2 concrete tasks or questions specific to this course; for a final project,
-  3 distinct proposed project topics that fit this course; empty for quizzes, midterms, the final exam and other items.
+  3 distinct proposed project topics that fit this course; for a midterm and the final exam, 2-4 topics the exam
+  focuses on, taken from its scope; empty for quizzes and other items.
 - details: 1-2 plain sentences for students: format, what is expected, and how it is handed in or held.
 
+Use the <survey> averages: where respondents report little time or a hard topic, propose smaller, well-guided tasks,
+and make exam topics match what is taught in the weeks listed.
 Use the course's own topics and wording. Keep it specific to this course; no generic filler."""
-SYSTEM += UNTRUSTED_DATA_RULE
+SYSTEM += SURVEY_READING_RULE + UNTRUSTED_DATA_RULE
 
 
 class AssessmentDetail(BaseModel):
@@ -217,23 +239,26 @@ def _apply_claude(answer: AssessmentDetails, assessments: list[dict[str, Any]], 
         if not a:
             continue
         limit = len(weeks) if a["kind"] == "final_exam" or not a["week"] else a["week"]
+        if a["kind"] in ("quiz", "midterm"):
+            limit = max(1, limit - 1)  # that week's topic is not finished yet when the test is held
         scope = sorted({w for w in d.scope_weeks if 1 <= w <= limit})
         details = clean_output(d.details, 600)
-        topics = [t for t in (clean_output(t, 200) for t in d.topics[:3]) if t]
-        if a["kind"] not in ("assignment", "final_project"):
+        topics = [t for t in (clean_output(t, 200) for t in d.topics[:4 if a["kind"] in ("midterm", "final_exam") else 3]) if t]
+        if a["kind"] not in WITH_TOPICS:
             topics = []
         if not details or (a["kind"] != "other" and not scope):
             continue
         a["scope"] = [_scope_line(by_week[w]) for w in scope]
         a["details"] = details
-        if topics or a["kind"] not in ("assignment", "final_project"):
+        if topics or a["kind"] not in WITH_TOPICS:
             a["topics"] = topics
         accepted += 1
     return accepted
 
 
 def claude_details(agent: ClaudeAgent, assessments: list[dict[str, Any]], weeks: list[dict[str, Any]],
-                   course: Course, reviewer_comments: list[dict[str, str]] | None = None) -> None:
+                   course: Course, reviewer_comments: list[dict[str, str]] | None = None,
+                   insights: dict[str, Any] | None = None) -> None:
     """Raises LLMFailed when nothing usable came back; the rule-based details then stay in place."""
     listing = [{"id": a["id"], "name": neutralize(a["name"], max_len=120), "kind": a["kind"],
                 "week": a["week"] or "exam period", "date": a["date"]} for a in assessments]
@@ -243,6 +268,7 @@ def claude_details(agent: ClaudeAgent, assessments: list[dict[str, Any]], weeks:
         "Objectives: " + "; ".join(neutralize(o, max_len=300) for o in course.objectives[:10]),
         "<weeks>", *(f"Week {w['week']}: {neutralize(w['topic'], max_len=300)}" for w in weeks), "</weeks>",
         "<assessments>", *(str(x) for x in listing), "</assessments>",
+        insights_for_prompt(insights),
     ]
     for c in reviewer_comments or []:
         parts.append(f'<reviewer_comment role="{c["role"]}">{neutralize(c["comment"], max_len=1000)}</reviewer_comment>')
@@ -255,7 +281,8 @@ def claude_details(agent: ClaudeAgent, assessments: list[dict[str, Any]], weeks:
 # ---------------- whole document ----------------
 def add_assessment_plan(document: dict[str, Any], course: Course, moves: list[dict[str, Any]],
                         agent: ClaudeAgent | None = None,
-                        reviewer_comments: list[dict[str, str]] | None = None) -> str:
+                        reviewer_comments: list[dict[str, str]] | None = None,
+                        insights: dict[str, Any] | None = None) -> str:
     """Add classes per week, class length and the dated assessment plan to a proposal document.
     Returns "llm" or "rule-based" (how the details were written)."""
     document["classesPerWeek"] = int(course.classes_per_week or 2)
@@ -264,11 +291,11 @@ def add_assessment_plan(document: dict[str, Any], course: Course, moves: list[di
         w.pop("homework", None)  # the proposed syllabus has no homework lines
     assessments = build_assessments(course.plan, document["intake"], document["classesPerWeek"], document.get("finalExam", ""))
     place_moved_items(assessments, moves, document["intake"], document["classesPerWeek"])
-    rule_based_details(assessments, document["weeks"], course)
+    rule_based_details(assessments, document["weeks"], course, hard_by_week(document["weeks"], insights))
     method = "rule-based"
     if agent is not None:
         try:
-            claude_details(agent, assessments, document["weeks"], course, reviewer_comments)
+            claude_details(agent, assessments, document["weeks"], course, reviewer_comments, insights)
             method = "llm"
         except LLMFailed as e:
             log.warning("Assessment details from Claude failed (%s); rule-based used.", e)

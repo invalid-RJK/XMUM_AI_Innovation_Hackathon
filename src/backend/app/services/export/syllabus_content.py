@@ -35,7 +35,8 @@ def assessment_rows(document: dict[str, Any]) -> list[tuple[str, list[str]]]:
         if a.get("scope"):
             lines.append("Scope: " + "; ".join(a["scope"]))
         if a.get("topics"):
-            label = "Proposed project topics" if a["kind"] == "final_project" else "Topics"
+            label = {"final_project": "Proposed project topics", "midterm": "Exam topics",
+                     "final_exam": "Exam topics"}.get(a["kind"], "Topics")
             lines.append(f"{label}:")
             lines += [f"{i}. {t}" for i, t in enumerate(a["topics"], 1)]
         if a.get("details"):

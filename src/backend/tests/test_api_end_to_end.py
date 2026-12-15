@@ -80,7 +80,7 @@ def test_full_flow(client, tmp_path):
     bad = qs + [{"key": "Bad Key", "kind": "likert", "prompt": "x"}]
     assert client.put(f"/api/inquiries/{inquiry['id']}/questions", headers=admin, json={"group": "student", "questions": bad}).status_code == 400
     edited = [q | ({"prompt": "Rate each week of CSC201."} if q["key"] == "week_load" else {}) for q in qs if q["key"] != "burnout"]
-    edited.insert(-1, {"key": "lab_hours", "kind": "number", "prompt": "Hours per week on labs?", "options": {"min": 0, "max": 30}})
+    edited.insert(-1, {"key": "lab_hours", "part": "timetable", "kind": "number", "prompt": "Hours per week on labs?", "options": {"min": 0, "max": 30}})
     r = client.put(f"/api/inquiries/{inquiry['id']}/questions", headers=admin, json={"group": "student", "questions": edited})
     assert r.status_code == 200 and r.json()["questions"]["source"] == "edited"
     assert client.put(f"/api/inquiries/{inquiry['id']}/questions", headers=login(client, "head@uni.edu"),
@@ -96,6 +96,8 @@ def test_full_flow(client, tmp_path):
     assert survey["group"] == "student" and survey["open"] and not survey["alreadySubmitted"]
     keys = [q["key"] for q in survey["questions"]]
     assert keys[0] == "week_load" and keys[-1] == "comment" and "lab_hours" in keys and "burnout" not in keys
+    parts = [q["part"] for q in survey["questions"]]
+    assert parts == sorted(parts, reverse=True) and set(parts) == {"timetable", "difficulty"}  # two parts, in order
     assert survey["questions"][0]["prompt"] == "Rate each week of CSC201."
     assert client.put(f"/api/inquiries/{inquiry['id']}/questions", headers=admin, json={"group": "student", "questions": edited}).status_code == 400
     assert client.post(f"/api/public/surveys/{token}", json={"answers": {}}).status_code == 422

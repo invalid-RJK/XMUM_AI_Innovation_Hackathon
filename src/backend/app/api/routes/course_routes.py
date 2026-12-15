@@ -1,5 +1,6 @@
 """Courses and syllabus ingest (CLAUDE.md step 1). Admin only for changes."""
 
+import logging
 import re
 import uuid
 from pathlib import PurePath
@@ -16,11 +17,13 @@ from app.models import Course, Inquiry, InquiryStatus, ProposalStatus, ScheduleP
 from app.schemas.api_inputs import CourseUpsertIn
 from app.services.ingest.document_text_extractor import UnsupportedDocumentError, extract_document
 from app.services.ingest.llm_syllabus_extractor import extract_syllabus
+from app.services.ingest.syllabus_structure_parser import assessment_dates
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import default_class_minutes
 from app.services.storage.file_storage import get_storage
 
+log = logging.getLogger("momosaai.ingest")
 router = APIRouter(prefix="/api", tags=["courses"])
 # Vercel Functions accept request bodies up to 4.5 MB; stay under it with multipart overhead.
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
@@ -61,7 +64,9 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
     except UnsupportedDocumentError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except Exception as e:  # corrupt / encrypted documents
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Could not read this document: {e}") from e
+        log.warning("Unreadable upload: %s", e)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            "Could not read this document. It may be damaged or password-protected; save a new copy and try again.") from e
     with llm_session(session, "upload", upload_id):
         parsed, method = extract_syllabus(document, filename, get_agent_llm())
     session.commit()  # LLM audit records
@@ -79,6 +84,7 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
         "semesterLine": parsed.semester_line,
         "finalExamLabel": parsed.final_exam_label,
         "warnings": parsed.warnings,
+        "dates": assessment_dates(document) | ({"Final exam": parsed.final_exam_label} if parsed.final_exam_label else {}),
         "course": {
             "code": parsed.code,
             "name": parsed.name,

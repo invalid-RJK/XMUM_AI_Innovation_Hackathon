@@ -57,6 +57,7 @@ def base_document(course: Course, intake: str) -> dict[str, Any]:
                 "week": w["week"],
                 "date": fmt_date(start + timedelta(weeks=w["week"] - 1)),
                 "topic": w["topic"],
+                "originalTopic": w["topic"],
                 "due": w.get("due", ""),
                 "originalDue": w.get("due", ""),
                 "originalHours": float(w["hours"]),
@@ -83,10 +84,10 @@ def propose_schedule(course: Course, intake: str, decisions: list[TriggerDecisio
     weeks = doc["weeks"]
     fired = [d for d in decisions if d.fired]
     if not fired or not weeks:
-        reasons = "; ".join(f"{d.group}: {d.reason}" for d in decisions) or "no responses"
+        reasons = "; ".join(f"{d.group}: {d.reason.rstrip('.')}" for d in decisions) or "no responses"
         return ProposalDraft(
             document=doc,
-            summary=f"The overload threshold was not reached ({reasons}), so no schedule changes are proposed.",
+            summary=f"The overload threshold was not reached ({reasons}), so no deadlines are moved.",
         )
 
     last = len(weeks)
