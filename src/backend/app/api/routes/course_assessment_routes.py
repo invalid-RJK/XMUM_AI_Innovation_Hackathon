@@ -4,11 +4,13 @@ Admins prepare them and the head of department decides. They contain exam questi
 only approved ones, and lecturers and students never see them.
 """
 
+import logging
 import uuid
 from copy import deepcopy
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import Response
 from sqlmodel import Session, select, update
 
 from app.api.dependencies import CourseEditors, InquiryViewers
@@ -37,9 +39,12 @@ from app.services.assessments.assessment_drafter import (
     scope_of,
     write_contents,
 )
+from app.services.export.assessment_docx_writer import build_assessment_docx
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
+from app.services.storage.file_storage import get_storage
 
+log = logging.getLogger("momosaai.assessments")
 router = APIRouter(prefix="/api/course-assessments", tags=["course assessments"])
 EDITABLE = (AssessmentPlanStatus.DRAFT, AssessmentPlanStatus.CHANGES_REQUESTED)
 # action: (role, statuses it starts from, resulting status, comment required)
@@ -156,11 +161,21 @@ def draft_assessments(code: str, body: AssessmentSourceIn, session: Session = De
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Weeks must be numbered 1..N in order.")
     else:
         source, plan, dates = _portal_source(session, course)
+    started_from = current and (current.id, current.updated_at)
     items = outline(plan, dates)
     if len(items) > 40:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This syllabus lists more than 40 assessments. Check the weekly plan.")
     with llm_session(session, "course", code):
         write_contents(items, items, course, get_agent_llm())
+    # Drafting can take minutes. The row lock makes parallel drafts of one course take turns here, and only the
+    # first is kept: a later one would hide a version that was edited or submitted meanwhile.
+    session.exec(select(Course).where(Course.code == code).with_for_update()).one()
+    current = _current(session, code)
+    if current:
+        session.refresh(current)
+    if (current and (current.id, current.updated_at)) != started_from:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The assessments of {code} changed while this draft was written. Reload the page.")
     now = now_iso()
     row = AssessmentPlan(id=uuid.uuid4().hex[:10], course_code=code, version=current.version + 1 if current else 1, source=source,
                          source_filename=body.filename if body.plan else None, items=items, created_by=user.email,
@@ -169,7 +184,38 @@ def draft_assessments(code: str, body: AssessmentSourceIn, session: Session = De
     record_audit(session, entity="assessment_plan", entity_id=row.id, action="drafted", actor=user.email,
                  detail={"course": code, "source": source, "items": len(items), "byClaude": sum(i["method"] == "llm" for i in items)})
     session.commit()
+    if body.upload_id:
+        _delete_unused_upload(session, body.upload_id)
     return _plan_json(session, row, user)
+
+
+def _delete_unused_upload(session: Session, upload_id: str) -> None:
+    """The assessments do not need the uploaded file; only a course saved from it does (its DOCX export)."""
+    keys = [f"uploads/{upload_id}{suffix}" for suffix in (".docx", ".pdf", ".name")]
+    if session.exec(select(Course).where(Course.source_key.in_(keys))).first():
+        return
+    try:
+        for key in keys:
+            if get_storage().exists(key):
+                get_storage().delete(key)
+    except Exception:  # cleaning up must never fail the request
+        log.exception("Could not delete upload %s", upload_id)
+
+
+@router.get("/plans/{plan_id}/export")
+def export_plan(plan_id: str, answers: bool = False, session: Session = Depends(get_session), user: StaffUser = InquiryViewers):
+    """Word file of every assessment: the papers for students, or with `answers` the marking guide for staff."""
+    plan = session.get(AssessmentPlan, plan_id)
+    if not plan or not _visible(plan, user):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Assessments not found.")
+    approved = plan.status == AssessmentPlanStatus.APPROVED
+    course = _course(session, plan.course_code)
+    content = build_assessment_docx(course.code, course.name, plan.items, answers=answers, approved=approved)
+    name = f"{course.code}_v{plan.version}_{'marking_guide' if answers else 'assessments'}{'' if approved else '_DRAFT'}.docx"
+    record_audit(session, entity="assessment_plan", entity_id=plan.id, action="exported", actor=user.email, detail={"answers": answers})
+    session.commit()
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.put("/plans/{plan_id}")

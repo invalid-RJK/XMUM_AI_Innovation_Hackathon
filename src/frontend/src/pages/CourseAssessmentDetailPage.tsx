@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Check, Pencil, Plus, RotateCcw, Send, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, Download, Pencil, Plus, RotateCcw, Send, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import type { AssessmentPlan, CourseAssessment, CourseAssessmentKind, CourseAssessments } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
+import { useUnsavedWarning } from "../hooks/useUnsavedWarning";
 import { canManageInquiries, ROLE_LABELS, useSession } from "../state/sessionStore";
 import { fmtDateTime } from "../utils/dateFormat";
 import AssessmentCard from "../components/assessments/AssessmentCard";
@@ -21,6 +22,7 @@ export default function CourseAssessmentDetailPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState("");
+  useUnsavedWarning(draft !== null);
   const [error, setError] = useState("");
 
   if (loadError) return <p className="card mx-auto max-w-5xl border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">{loadError}</p>;
@@ -100,6 +102,14 @@ export default function CourseAssessmentDetailPage() {
     if (action === "request_changes" && !comment.trim()) return setError("Add a comment that says what should change.");
     if (await run(action, () => api.post(`${url}/actions`, { action, comment, updatedAt: plan.updatedAt }))) setComment("");
   };
+  const download = async (answers: boolean) => {
+    setError("");
+    try {
+      await api.download(`${url}/export?answers=${answers}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const addItem = async (kind: CourseAssessmentKind) => {
     const updated = await run("add", () => api.post(`${url}/items`, { kind }));
     if (updated) setOpenId(updated.items[updated.items.length - 1].id);
@@ -157,6 +167,18 @@ export default function CourseAssessmentDetailPage() {
         <Link to="/assessments/upload" className="btn-ghost">
           <Upload className="size-4" /> Start a new version
         </Link>
+      )}
+
+      {!editing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => download(false)} className="btn-ghost">
+            <Download className="size-4" /> Papers for students (DOCX)
+          </button>
+          <button onClick={() => download(true)} className="btn-ghost">
+            <Download className="size-4" /> Marking guide with answers (DOCX)
+          </button>
+          {plan.status !== "APPROVED" && <span className="text-xs text-slate-500">Marked DRAFT until approved.</span>}
+        </div>
       )}
 
       {ASSESSMENT_KINDS.map((k) => {

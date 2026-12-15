@@ -55,7 +55,7 @@ export default function SyllabusUploadPage() {
         texts: draft.texts.map((x) => x.trim()).filter(Boolean),
       };
       if (!exists || replace) await api.post<CourseDetail>("/api/courses", body);
-      await api.post<AssessmentPlan>(`/api/course-assessments/${draft.code}`, { plan: body.plan, dates: preview.dates, filename: preview.filename });
+      await api.post<AssessmentPlan>(`/api/course-assessments/${draft.code}`, { plan: body.plan, dates: preview.dates, filename: preview.filename, uploadId: preview.uploadId });
       navigate(`/assessments/${draft.code}`);
     } catch (e) {
       setError((e as Error).message);

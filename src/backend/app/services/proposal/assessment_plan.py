@@ -18,7 +18,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models import Course
-from app.services.analysis.survey_insights import insights_for_prompt
+from app.services.analysis.survey_insights import SURVEY_READING_RULE, insights_for_prompt
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
 from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 from app.services.proposal.schedule_constraint_validator import split_due
@@ -203,7 +203,8 @@ SYSTEM = """You write the assessment details of a university course syllabus tha
 The weeks and dates of every assessment are already fixed by the tool: do not change them.
 
 For each assessment give:
-- scope_weeks: the teaching weeks whose topics it covers. A quiz covers the weeks since the previous quiz or
+- scope_weeks: the teaching weeks whose topics it covers. Quizzes and midterms are held in class during their week,
+  so they cover topics up to the week before. A quiz covers the weeks since the previous quiz or
   midterm; a midterm the first half of the course up to its week; the final exam the whole course; an assignment
   the weeks it practises. Never include weeks after the assessment's own week (except for the final exam).
 - topics: for assignments, 1-2 concrete tasks or questions specific to this course; for a final project,
@@ -214,7 +215,7 @@ For each assessment give:
 Use the <survey> averages: where respondents report little time or a hard topic, propose smaller, well-guided tasks,
 and make exam topics match what is taught in the weeks listed.
 Use the course's own topics and wording. Keep it specific to this course; no generic filler."""
-SYSTEM += UNTRUSTED_DATA_RULE
+SYSTEM += SURVEY_READING_RULE + UNTRUSTED_DATA_RULE
 
 
 class AssessmentDetail(BaseModel):
@@ -238,6 +239,8 @@ def _apply_claude(answer: AssessmentDetails, assessments: list[dict[str, Any]], 
         if not a:
             continue
         limit = len(weeks) if a["kind"] == "final_exam" or not a["week"] else a["week"]
+        if a["kind"] in ("quiz", "midterm"):
+            limit = max(1, limit - 1)  # that week's topic is not finished yet when the test is held
         scope = sorted({w for w in d.scope_weeks if 1 <= w <= limit})
         details = clean_output(d.details, 600)
         topics = [t for t in (clean_output(t, 200) for t in d.topics[:4 if a["kind"] in ("midterm", "final_exam") else 3]) if t]

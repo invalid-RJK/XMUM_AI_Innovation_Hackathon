@@ -15,7 +15,7 @@ from sqlmodel import Session, select, update
 
 from app.core.audit import record_audit
 from app.core.security import new_public_token
-from app.core.time_utils import now_iso, parse_iso, utc_now
+from app.core.time_utils import now_iso, parse_iso, to_iso, utc_now
 from app.models import (
     Course,
     Inquiry,
@@ -55,6 +55,7 @@ def create_inquiry(session: Session, course: Course, intake: str, audiences: lis
                    agent: Any | None = None) -> Inquiry:
     """Create a planned inquiry with a drafted question set per group (Claude if available).
     The questions must be reviewed and approved by an admin before the inquiry can launch."""
+    drafts, source = _design_questions(course, audiences, agent)
     inquiry = Inquiry(
         id=uuid.uuid4().hex[:10],
         course_code=course.code,
@@ -69,23 +70,23 @@ def create_inquiry(session: Session, course: Course, intake: str, audiences: lis
     )
     session.add(inquiry)
     session.flush()  # parent row first: Postgres enforces foreign keys (SQLite does not by default)
-    inquiry.questions_source = _draft_questions(session, inquiry, course, agent)
+    inquiry.questions_source = source
+    for group, questions in drafts.items():
+        _replace_questions(session, inquiry, group, questions)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="created", actor=actor,
                  detail={"course": course.code, "intake": intake, "audiences": inquiry.audiences})
     return inquiry
 
 
-def _draft_questions(session: Session, inquiry: Inquiry, course: Course, agent: Any | None) -> str:
-    sources = set()
+def _design_questions(course: Course, audiences: list[str], agent: Any | None) -> tuple[dict[RespondentGroup, list[dict[str, Any]]], str]:
+    """(questions per group, source). Can take a minute with Claude, so callers write nothing before it returns."""
+    sources, drafts = set(), {}
     for group in (RespondentGroup.STUDENT, RespondentGroup.LECTURER):
-        questions, source = (
-            design_question_set(course, group, agent) if group.value in inquiry.audiences
-            else design_question_set(course, group, None)  # not surveyed: no need to spend a Claude call
-        )
-        if group.value in inquiry.audiences:
+        surveyed = group.value in audiences
+        drafts[group], source = design_question_set(course, group, agent if surveyed else None)  # no Claude call for nobody
+        if surveyed:
             sources.add(source)
-        _replace_questions(session, inquiry, group, questions)
-    return "llm" if sources == {"llm"} else "rule-based" if sources == {"rule-based"} else "mixed"
+    return drafts, "llm" if sources == {"llm"} else "rule-based" if sources == {"rule-based"} else "mixed"
 
 
 def _replace_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, questions: list[dict[str, Any]]) -> None:
@@ -117,7 +118,12 @@ def edit_questions(session: Session, inquiry: Inquiry, group: RespondentGroup, q
 def regenerate_questions(session: Session, inquiry: Inquiry, actor: str, agent: Any | None) -> None:
     _require_planned(inquiry)
     course = session.get(Course, inquiry.course_code)
-    inquiry.questions_source = _draft_questions(session, inquiry, course, agent)
+    drafts, source = _design_questions(course, inquiry.audiences, agent)
+    session.refresh(inquiry)  # it may have been launched while Claude was writing: its questions are fixed then
+    _require_planned(inquiry)
+    for group, questions in drafts.items():
+        _replace_questions(session, inquiry, group, questions)
+    inquiry.questions_source = source
     inquiry.questions_approved_at = inquiry.questions_approved_by = None
     session.add(inquiry)
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="questions_regenerated", actor=actor,
@@ -137,7 +143,12 @@ def set_deadline(session: Session, inquiry: Inquiry, deadline_iso: str, actor: s
         raise LifecycleError("This inquiry is closed.")
     if inquiry.status == InquiryStatus.PLANNED and not inquiry.questions_approved_at:
         raise LifecycleError("Review and approve the survey questions before launching this inquiry.")
-    if parse_iso(deadline_iso) <= utc_now():
+    try:
+        deadline = parse_iso(deadline_iso)
+        deadline_iso = to_iso(deadline)
+    except (ValueError, OverflowError):
+        raise LifecycleError("Enter a valid deadline date and time.") from None
+    if deadline <= utc_now():
         raise LifecycleError("The deadline must be in the future.")
     action = "launched" if inquiry.status == InquiryStatus.PLANNED else "deadline_changed"
     if inquiry.status == InquiryStatus.PLANNED:
@@ -233,6 +244,11 @@ def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = No
     """Phase 2 of closing: deterministic trigger, analysis, proposal (status PROPOSED). Caller commits."""
     course = session.get(Course, inquiry.course_code)
     decisions, answers = evaluate_inquiry(session, inquiry, course)
+    insights = inquiry_insights(session, inquiry, course, decisions, answers)
+    with llm_session(session, "inquiry", inquiry.id):
+        analysis = analyze_feedback(decisions, answers, len(course.plan), agent, course.plan)
+        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, insights=insights)
+    # Nothing is written before this point: an open write would lock the database during the Claude calls.
     for d in decisions:
         session.add(
             TriggerEvent(
@@ -248,10 +264,6 @@ def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = No
                 created_at=now_iso(),
             )
         )
-    insights = inquiry_insights(session, inquiry, course, decisions, answers)
-    with llm_session(session, "inquiry", inquiry.id):
-        analysis = analyze_feedback(decisions, answers, len(course.plan), agent, course.plan)
-        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, insights=insights)
     analysis["validatorWarnings"] = draft.warnings
     analysis["proposalMethod"] = method
     analysis["survey"] = insights

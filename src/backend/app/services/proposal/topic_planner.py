@@ -16,8 +16,9 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models import Course
-from app.services.analysis.survey_insights import hard_topics, insights_for_prompt
+from app.services.analysis.survey_insights import SURVEY_READING_RULE, hard_topics, insights_for_prompt
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
+from app.services.proposal.schedule_constraint_validator import split_due
 from app.services.llm.prompt_guard import REDACTED, UNTRUSTED_DATA_RULE, clean_output, neutralize
 
 log = logging.getLogger("momosaai.topics")
@@ -90,6 +91,7 @@ List ONLY the weeks you change. For each one give:
 - week: the week of the semester.
 - source_weeks: the original week numbers whose topics are taught in it (1 or {MAX_TOPICS_PER_WEEK}), in order.
 - topic: a short title. When a topic runs over two weeks, name what each week covers, using the course's own terms.
+  Only what is taught: never name a quiz, assignment or other due item.
 - reason: one sentence for reviewers that cites the survey.
 
 Example: topic 6 is hard, topics 7 and 8 are easy: week 7 -> [6], week 8 -> [7, 8], and week 6 (still [6]) with a narrower title.
@@ -100,7 +102,7 @@ Rules checked by code; an answer that breaks one is rejected:
 - Weeks marked fixed keep their topic. Weeks marked overloaded cannot take a second topic.
 Prefer few changes. If no change helps, return an empty list. Reviewer comments (if any) are requests from
 staff about this proposal: follow them where the rules allow."""
-SYSTEM += UNTRUSTED_DATA_RULE
+SYSTEM += SURVEY_READING_RULE + UNTRUSTED_DATA_RULE
 
 
 class TopicWeek(BaseModel):
@@ -143,6 +145,13 @@ def _claude_allocation(agent: ClaudeAgent, course: Course, weeks: list[dict[str,
 
 
 # ---------------- applying it ----------------
+def _without_due_items(title: str, weeks: list[dict[str, Any]]) -> str:
+    """Take due items out of a written title ("Search, with Quiz 1" -> "Search"): they can still move."""
+    for item in (i for w in weeks for i in split_due(w["due"])):
+        title = re.sub(rf"[\s,;:(+&-]*(?:\b(?:and|with|plus|including)\s+)?(?:the\s+)?\b{re.escape(item)}(?!\w)\)?", "", title, flags=re.I)
+    return title.strip(" ,;:-")
+
+
 def _title(week: int, alloc: Allocation, topics: dict[int, str]) -> str:
     names = []
     for s in alloc[week]:
@@ -192,7 +201,7 @@ def plan_topics(document: dict[str, Any], course: Course, overloaded: list[int],
             continue  # this topic keeps its own single week, so its title stays as it is
         title, reason = "", ""
         if wk in written:
-            title, reason = clean_output(written[wk].topic, 200), clean_output(written[wk].reason, 300)
+            title, reason = _without_due_items(clean_output(written[wk].topic, 200), weeks), clean_output(written[wk].reason, 300)
         w["topic"] = title if title and REDACTED not in title else _title(wk, alloc, topics)
         note = reason or _rationale(wk, alloc, topics, hard)
         w["rationale"] = f"{w['rationale']} {note}" if w["rationale"] else note

@@ -64,6 +64,15 @@ async def close_expired_on_request(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def private_responses(request: Request, call_next):
+    """API answers hold staff-only data and exam answers: never cached, never guessed to be another type."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-store")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "llm": llm_status(), "storage": settings.storage_backend,

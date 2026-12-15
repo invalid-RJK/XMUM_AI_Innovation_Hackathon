@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.models import Course
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
 from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, neutralize, plain_text
-from app.services.proposal.assessment_plan import _NOT_TOPIC, classify
+from app.services.proposal.assessment_plan import _MIDTERM, _NOT_TOPIC, classify
 from app.services.proposal.schedule_constraint_validator import split_due
 
 log = logging.getLogger("momosaai.assessments")
@@ -44,7 +44,8 @@ _PRESENTATION = re.compile(r"\b(presentation|demo|viva|pitch)\b", re.I)
 def assessment_kind(name: str, week: int, last_week: int) -> str | None:
     """None for items that are handed in but not marked, e.g. a team formation form."""
     kind = classify(name, week, last_week)
-    if kind not in ("midterm", "quiz") and _PRESENTATION.search(name):
+    # "Midterm project demo" is a demo, not a written exam; "Midterm exam" and "Quiz on the demo" stay tests.
+    if kind != "quiz" and _PRESENTATION.search(name) and not re.search(r"\b(exam|test)\b", name, re.I):
         return "presentation"
     return None if kind == "other" else kind
 
@@ -73,7 +74,8 @@ def scope_of(kind: str, week: int | None, weeks: list[dict[str, Any]], items: li
     since = 1
     related = {"quiz": ("quiz", "midterm"), "assignment": ("assignment",)}.get(kind, ())
     for other in items:
-        if other["kind"] in related and other["week"] and other["week"] < until:
+        midterm_demo = kind == "quiz" and _MIDTERM.search(other["name"])  # it closes the first half as an exam does
+        if (other["kind"] in related or midterm_demo) and other["week"] and other["week"] < until:
             since = max(since, other["week"] if kind == "quiz" else other["week"] + 1)
     if kind in ("quiz", "midterm"):  # held in class: that week's topic is not covered yet
         until = max(since, until - 1)
@@ -184,6 +186,21 @@ def template_content(item: dict[str, Any], course_name: str) -> None:
     _fit_marks(item)
 
 
+_MARKS_NOTE = re.compile(r"\s*[(\[]\s*(\d+)\s*marks?\s*[)\]]", re.I)
+
+
+def _clean_marks_notes(questions: list[dict[str, Any]], total: int) -> None:
+    """The page and the papers print each question's marks, so the text must not repeat the total. When code has to
+    rescale the marks, the notes for the parts would be wrong as well, so they go too."""
+    rescaled = sum(q["marks"] for q in questions) != total
+    for q in questions:
+        def keep(m: re.Match[str], marks: int = q["marks"]) -> str:
+            return "" if rescaled or int(m.group(1)) == marks else m.group(0)
+        q["question"] = _MARKS_NOTE.sub(keep, q["question"]).strip()
+        if rescaled:
+            q["answer"] = _MARKS_NOTE.sub("", q["answer"]).strip()
+
+
 def _fit_marks(item: dict[str, Any]) -> None:
     by_question = item["kind"] in MARKED_BY_QUESTION
     for q, marks in zip(item["questions"], share_out(item["marks"], [q["marks"] for q in item["questions"]])):
@@ -200,7 +217,8 @@ Give:
 - instructions: 1-3 sentences for students: format, what is allowed, how it is held or handed in.
 - questions: the requested number of questions, each with a complete model answer a marker can use, and its marks.
   - quiz, midterm, final_exam, assignment: the question marks add up to the total marks. Mix recall, application and
-    analysis; larger questions for exams and assignments. Work out every calculation and check it before answering.
+    analysis; larger questions for exams and assignments. Do not write a question's total marks in its text. Marks
+    given for its parts, in the question or the model answer, must add up to exactly that total. Work out every calculation and check it before answering.
   - final_project, presentation: the questions examiners ask the students about their work, with what a good answer
     contains; set marks to 0.
 - criteria: 3-5 marking criteria, each with a short name, what earns full marks, and its marks. They add up to the total marks.
@@ -252,6 +270,9 @@ def claude_content(agent: ClaudeAgent, item: dict[str, Any], course: Course, oth
     criteria = [{"name": plain_text(c.name, 200), "description": plain_text(c.description, 1000), "marks": c.marks}
                 for c in answer.criteria[:8]]
     criteria = [c for c in criteria if c["name"]]
+    if item["kind"] in MARKED_BY_QUESTION:
+        _clean_marks_notes(questions, item["marks"])
+    questions = [q for q in questions if q["question"] and q["answer"]]
     if len(questions) < 2 or len(criteria) < 2:
         raise LLMFailed("Too few usable questions or criteria.")
     item |= {"instructions": plain_text(answer.instructions, 2000), "questions": questions, "criteria": criteria, "method": "llm"}

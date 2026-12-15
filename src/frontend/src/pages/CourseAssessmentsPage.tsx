@@ -40,7 +40,7 @@ export default function CourseAssessmentsPage() {
 
       <div className="grid gap-4 md:grid-cols-2">
         {(courses ?? []).map((c) => (
-          <Link key={c.code} to={`/assessments/${c.code}`} className="card flex flex-col p-6 transition hover:border-navy-700/30 hover:shadow-md">
+          <Link key={c.code} to={`/assessments/${c.code}`} className="card flex min-w-0 flex-col p-6 transition hover:border-navy-700/30 hover:shadow-md">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <code className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs">{c.code}</code>

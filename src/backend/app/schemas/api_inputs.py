@@ -120,6 +120,7 @@ class DocumentPatch(CamelModel):
 
 class ProposalDocumentIn(CamelModel):
     document: DocumentPatch
+    updated_at: str | None = None  # the version being edited, so a stale page cannot overwrite a newer one
 
 
 class SendReviewIn(CamelModel):
@@ -139,6 +140,7 @@ class AssessmentSourceIn(CamelModel):
     plan: list[PlanWeekIn] = Field(default=[], max_length=60)
     dates: dict[str, str] = Field(default={}, max_length=200)
     filename: str | None = Field(default=None, max_length=300)
+    upload_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")  # deleted unless a course keeps the file
 
 
 class AssessmentQuestionIn(CamelModel):

@@ -1,10 +1,12 @@
 import { EyeOff, MessageSquareQuote, Sparkles, TriangleAlert } from "lucide-react";
 import type { FeedbackAnalysis, Group, SurveyInsights } from "../../types/domain";
 import { SURVEY_PARTS } from "../survey/surveyParts";
+import { ScaleMarker, ShareBar, WeekSharesChart } from "./FeedbackVisuals";
 
 /** What the anonymous respondents said: trigger result per group + comment themes. */
 export default function FeedbackSummaryPanel({ analysis, baselineText }: { analysis: FeedbackAnalysis; baselineText: string }) {
   const groups = (["student", "lecturer"] as Group[]).filter((g) => analysis.groups[g]);
+  const mostMentions = Math.max(0, ...analysis.themes.map((t) => t.count));
   return (
     <section className="card p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -22,6 +24,7 @@ export default function FeedbackSummaryPanel({ analysis, baselineText }: { analy
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         {groups.map((g) => {
           const a = analysis.groups[g]!;
+          const survey = analysis.survey?.[g];
           return (
             <div key={g} className="rounded-xl border border-slate-200 p-4">
               <div className="flex items-center justify-between">
@@ -47,6 +50,12 @@ export default function FeedbackSummaryPanel({ analysis, baselineText }: { analy
                   {a.flaggedWeeks.length > 0 && <> Flagged weeks: <b>{a.flaggedWeeks.join(", ")}</b>.</>}
                 </p>
               )}
+              {!a.suppressed && a.weekShares && (
+                <WeekSharesChart title="Rated the week heavy, by week" shares={a.weekShares} highlighted={a.flaggedWeeks} highlightLabel="Flagged week" meaning="rated it heavy" />
+              )}
+              {!a.suppressed && survey && (
+                <WeekSharesChart title="Find the topic hard, by week" shares={survey.topicShares} highlighted={survey.hardWeeks} highlightLabel="Hard topic" meaning="find the topic hard" />
+              )}
             </div>
           );
         })}
@@ -62,9 +71,10 @@ export default function FeedbackSummaryPanel({ analysis, baselineText }: { analy
               <div key={t.key} className="rounded-xl bg-slate-50 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-semibold">{t.label}</p>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">{t.count} mentions</span>
+                  <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">{t.count} mentions</span>
                 </div>
-                {t.summary && <p className="mt-1 text-sm text-slate-600">{t.summary}</p>}
+                <ShareBar value={t.count} max={mostMentions} />
+                {t.summary && <p className="mt-2 text-sm text-slate-600">{t.summary}</p>}
                 {t.weeks.length > 0 && <p className="mt-1 text-xs text-slate-500">Weeks mentioned: {t.weeks.join(", ")}</p>}
                 {t.examples.slice(0, 1).map((ex) => (
                   <p key={ex} className="mt-2 flex gap-2 text-sm italic text-slate-600">
@@ -91,26 +101,37 @@ function SurveyAnswers({ group, survey }: { group: Group; survey: SurveyInsights
             <p className="font-semibold">{p.title}</p>
             {p.part === "difficulty" && (
               <p className="mt-2 text-slate-600">
-                {survey.courseDifficulty !== null && <>Course difficulty: <b>{survey.courseDifficulty}/5</b>. </>}
                 {survey.hardWeeks.length > 0 ? <>Hard topics: weeks <b>{survey.hardWeeks.join(", ")}</b>.</> : "No topic stands out as hard."}
               </p>
             )}
-            <ul className="mt-2 space-y-1.5 text-slate-600">
+            <ul className="mt-3 space-y-4 text-slate-600">
+              {p.part === "difficulty" && survey.courseDifficulty !== null && (
+                <li>
+                  <Answer prompt="Overall difficulty of the course" value={`${survey.courseDifficulty} / 5`} />
+                  <ScaleMarker mean={survey.courseDifficulty} low="Very easy" high="Very hard" />
+                </li>
+              )}
               {survey.answers
                 .filter((a) => a.part === p.part)
                 .map((a) => (
-                  <li key={a.key} className="flex items-start justify-between gap-4">
-                    <span>{a.prompt}</span>
-                    <b className="shrink-0 text-slate-900">
-                      {a.mean}
-                      {a.kind === "number" ? " h" : " / 5"}
-                    </b>
+                  <li key={a.key}>
+                    <Answer prompt={a.prompt} value={a.kind === "number" ? `${a.mean} h` : `${a.mean} / 5`} />
+                    {a.kind === "likert" && <ScaleMarker mean={a.mean} low="Strongly disagree" high="Strongly agree" />}
                   </li>
                 ))}
             </ul>
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+function Answer({ prompt, value }: { prompt: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <span>{prompt}</span>
+      <b className="shrink-0 text-slate-900">{value}</b>
     </div>
   );
 }

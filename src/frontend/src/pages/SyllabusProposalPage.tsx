@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ChevronDown, Download, FileText, FileType2, Lock, Pen
 import type { Inquiry, ScheduleProposal, SyllabusDocument, WorkflowAction } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
+import { useUnsavedWarning } from "../hooks/useUnsavedWarning";
 import PageHero from "../components/common/PageHero";
 import InquiryStatusBadge from "../components/common/InquiryStatusBadge";
 import WorkloadChart from "../components/proposals/WorkloadChart";
@@ -24,6 +25,7 @@ export default function SyllabusProposalPage() {
   const [view, setView] = useState<"proposed" | "original">("proposed");
   const [expandedWeek, setExpandedWeek] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useUnsavedWarning(editing);
   const [exporting, setExporting] = useState<"" | "pdf" | "docx">("");
   const [error, setError] = useState("");
 
@@ -60,7 +62,7 @@ export default function SyllabusProposalPage() {
 
   const save = () =>
     run(async () => {
-      const updated = await api.put<ScheduleProposal>(`/api/proposals/${proposal.id}/document`, { document: draft });
+      const updated = await api.put<ScheduleProposal>(`/api/proposals/${proposal.id}/document`, { document: draft, updatedAt: proposal.updatedAt });
       setEditing(false);
       setDraft(null);
       return updated;
@@ -112,7 +114,6 @@ export default function SyllabusProposalPage() {
         }
       />
 
-      <ApprovalWorkflowPanel proposal={proposal} busy={busy} onAction={onAction} />
       <FeedbackSummaryPanel
         analysis={proposal.analysis}
         baselineText={inquiry ? `${inquiry.threshold.baseline}/5 or heavier` : "as heavy"}
@@ -142,9 +143,7 @@ export default function SyllabusProposalPage() {
         onChange={(patch) => setDraft((d) => (d ? { ...d, ...patch } : d))}
       />
 
-      {error && <p className="card border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">{error}</p>}
-
-      <div className="flex flex-wrap items-center justify-end gap-3 pb-12">
+      <ApprovalWorkflowPanel proposal={proposal} busy={busy} editing={editing} error={error} onAction={onAction}>
         {editing ? (
           <>
             <button onClick={() => { setEditing(false); setDraft(null); }} className="btn-ghost">
@@ -184,7 +183,7 @@ export default function SyllabusProposalPage() {
             <ExportMenu exporting={exporting} onPick={runExport} originalKind={proposal.sourceKind} />
           </>
         )}
-      </div>
+      </ApprovalWorkflowPanel>
     </div>
   );
 }
@@ -203,7 +202,7 @@ function ExportMenu({ exporting, onPick, originalKind }: { exporting: string; on
   };
   return (
     <div ref={ref} className="relative">
-      <button onClick={() => setOpen(!open)} disabled={!!exporting} className="btn-primary">
+      <button onClick={() => setOpen(!open)} disabled={!!exporting} className="btn-ghost">
         <Download className="size-4" /> {exporting ? `Exporting ${exporting.toUpperCase()}...` : "Export"}
         <ChevronDown className="size-4" />
       </button>

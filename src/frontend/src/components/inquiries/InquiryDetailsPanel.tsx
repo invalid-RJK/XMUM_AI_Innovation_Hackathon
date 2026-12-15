@@ -97,17 +97,17 @@ export default function InquiryDetailsPanel({ inquiry, now, onClose, onChanged, 
           )}
         </div>
 
-        <div className="flex-1 space-y-6 overflow-auto px-8 py-8">
+        <div className="flex-1 space-y-6 overflow-auto px-4 py-6 sm:px-8 sm:py-8">
           <section className="card overflow-hidden">
             <table className="w-full text-sm">
               <tbody>
-                <tr className="border-b border-slate-200">
+                <tr className="border-b border-slate-200 max-sm:grid max-sm:grid-cols-[7rem_1fr]">
                   <Th>Course Code</Th>
                   <Td>{inquiry.courseCode}</Td>
                   <Th>Course Name</Th>
                   <Td>{inquiry.courseName}</Td>
                 </tr>
-                <tr className="border-b border-slate-200">
+                <tr className="border-b border-slate-200 max-sm:grid max-sm:grid-cols-[7rem_1fr]">
                   <Th>Intake</Th>
                   <Td>{inquiry.intake}</Td>
                   <Th>Deadline</Th>
@@ -125,7 +125,7 @@ export default function InquiryDetailsPanel({ inquiry, now, onClose, onChanged, 
                   </Td>
                 </tr>
                 {manage && (
-                  <tr>
+                  <tr className="max-sm:grid max-sm:grid-cols-[7rem_1fr]">
                     <Th>{inquiry.status === "planned" ? "Set Deadline" : "Change Deadline"}</Th>
                     <td colSpan={3} className="border-l border-slate-200 px-5 py-4">
                       <div className="flex flex-wrap items-center gap-3">
@@ -225,10 +225,10 @@ export default function InquiryDetailsPanel({ inquiry, now, onClose, onChanged, 
 }
 
 function Th({ children }: { children: React.ReactNode }) {
-  return <th className="w-1/5 bg-slate-50 px-5 py-4 text-left align-top font-normal text-slate-700">{children}</th>;
+  return <th className="bg-slate-50 px-4 sm:w-1/5 sm:px-5 py-4 text-left align-top font-normal text-slate-700">{children}</th>;
 }
 function Td({ children }: { children: React.ReactNode }) {
-  return <td className="w-[30%] border-l border-slate-200 px-5 py-4 align-top font-medium">{children}</td>;
+  return <td className="min-w-0 border-l border-slate-200 px-4 sm:w-[30%] sm:px-5 py-4 align-top font-medium">{children}</td>;
 }
 
 function Stat({ value, label }: { value: React.ReactNode; label: string }) {

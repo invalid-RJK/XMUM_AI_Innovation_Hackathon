@@ -84,7 +84,7 @@ def propose_schedule(course: Course, intake: str, decisions: list[TriggerDecisio
     weeks = doc["weeks"]
     fired = [d for d in decisions if d.fired]
     if not fired or not weeks:
-        reasons = "; ".join(f"{d.group}: {d.reason}" for d in decisions) or "no responses"
+        reasons = "; ".join(f"{d.group}: {d.reason.rstrip('.')}" for d in decisions) or "no responses"
         return ProposalDraft(
             document=doc,
             summary=f"The overload threshold was not reached ({reasons}), so no deadlines are moved.",

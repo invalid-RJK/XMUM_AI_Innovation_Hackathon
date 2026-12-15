@@ -11,7 +11,7 @@ from app.core.config import settings
 
 def _make_engine():
     if settings.is_sqlite:
-        engine = create_engine(settings.database_url, connect_args={"check_same_thread": False})
+        engine = create_engine(settings.database_url, connect_args={"check_same_thread": False, "timeout": 20})
 
         @event.listens_for(engine, "connect")
         def _enforce_foreign_keys(dbapi_conn, _):  # behave like Postgres, so FK mistakes show up locally

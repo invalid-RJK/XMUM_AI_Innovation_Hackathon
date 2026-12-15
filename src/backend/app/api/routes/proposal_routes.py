@@ -36,7 +36,7 @@ from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import FINAL_EXAM_ID, ensure_assessment_plan, mark_changed, move_assessment
 from app.services.proposal.schedule_constraint_validator import split_due
 from app.services.proposal.schedule_proposer import ITEM_HOURS
-from app.services.workflow.approval_workflow import WorkflowError, apply_transition, can_edit, can_view
+from app.services.workflow.approval_workflow import EDITABLE_STATUSES, WorkflowError, apply_transition, can_edit, can_view
 
 router = APIRouter(prefix="/api/proposals", tags=["proposals"])
 
@@ -49,6 +49,21 @@ def _get(session: Session, proposal_id: str, user: StaffUser) -> ScheduleProposa
     if not proposal or not can_view(proposal.status, user.role):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found.")
     return proposal
+
+
+def _claim_edit(session: Session, proposal: ScheduleProposal, expected: str) -> None:
+    """A new document may only replace the one it was based on, and only while nobody is reviewing it:
+    an agent revision takes minutes, and the proposal can be submitted or edited meanwhile."""
+    claimed = session.exec(
+        update(ScheduleProposal)
+        .where(ScheduleProposal.id == proposal.id, ScheduleProposal.status.in_(EDITABLE_STATUSES),
+               ScheduleProposal.updated_at == expected)
+        .values(updated_at=now_iso())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if claimed != 1:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "This proposal was changed or submitted in the meantime. Reload the page and try again.")
 
 
 @router.get("/pending-review")
@@ -87,6 +102,7 @@ def edit_document(proposal_id: str, body: ProposalDocumentIn, session: Session =
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only admins can edit, and only before review or after a revision request.")
     course = session.get(Course, session.get(Inquiry, proposal.inquiry_id).course_code)
     document = _merge_document(ensure_assessment_plan(proposal.document, course), body.document)
+    _claim_edit(session, proposal, body.updated_at or proposal.updated_at)
     proposal.document = document
     proposal.updated_at = now_iso()
     session.add(proposal)
@@ -107,6 +123,7 @@ def revise_with_agent(proposal_id: str, session: Session = Depends(get_session),
     agent = get_agent_llm()
     if agent is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The AI agent is not configured (no API key). Edit the syllabus manually.")
+    expected = proposal.updated_at
     inquiry = session.get(Inquiry, proposal.inquiry_id)
     course = session.get(Course, inquiry.course_code)
     decisions, answers = evaluate_inquiry(session, inquiry, course)
@@ -123,6 +140,7 @@ def revise_with_agent(proposal_id: str, session: Session = Depends(get_session),
     if method != "llm":
         session.commit()  # keep the audit record of the failed attempt
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The agent could not produce a revision this time. Try again or edit manually.")
+    _claim_edit(session, proposal, expected)
     proposal.document = draft.document
     proposal.summary = draft.summary
     proposal.analysis = proposal.analysis | {"validatorWarnings": draft.warnings, "proposalMethod": method, "survey": insights}
@@ -247,12 +265,12 @@ def export(proposal_id: str, format: Literal["docx", "pdf"] = Query(...), sessio
 @router.get("/{proposal_id}/audit")
 def audit_trail(proposal_id: str, session: Session = Depends(get_session), user: StaffUser = AnyStaff):
     proposal = _get(session, proposal_id, user)
+    wanted = (AuditLog.entity == "proposal") & (AuditLog.entity_id == proposal.id)
+    if user.role != StaffRole.LECTURER:  # lecturers never see inquiries
+        wanted |= (AuditLog.entity == "inquiry") & (AuditLog.entity_id == proposal.inquiry_id)
     rows = session.exec(
         select(AuditLog)
-        .where(
-            ((AuditLog.entity == "proposal") & (AuditLog.entity_id == proposal.id))
-            | ((AuditLog.entity == "inquiry") & (AuditLog.entity_id == proposal.inquiry_id))
-        )
+        .where(wanted)
         .order_by(AuditLog.id)
     ).all()
     return [{"entity": r.entity, "action": r.action, "actor": r.actor, "detail": r.detail, "createdAt": r.created_at} for r in rows]
@@ -280,6 +298,8 @@ def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, 
             value = incoming[key]
             if key in ("objectives", "texts"):
                 value = [x.strip() for x in value if x.strip()]
+            if key == "courseName" and not value.strip():
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "The course needs a name.")
             doc[key] = value
     incoming_weeks = {w.id: w.model_dump(exclude_none=True) for w in patch.weeks}
     weeks = []
@@ -290,6 +310,8 @@ def _merge_document(current: dict[str, Any], patch: DocumentPatch) -> dict[str, 
         for key in EDITABLE_WEEK_FIELDS:
             if key in changes:
                 w[key] = changes[key] if key == "hours" else changes[key].strip()
+        if "topic" in changes and not w["topic"]:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Week {w['week']} needs a topic.")
         weeks.append(w)
 
     assessments = [dict(a) for a in current["assessments"]]

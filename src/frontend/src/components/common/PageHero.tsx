@@ -12,17 +12,17 @@ interface Props {
 /** Navy gradient banner shared by every page (inquiry-dashboard-template.png). */
 export default function PageHero({ eyebrow, title, subtitle, stats, aside }: Props) {
   return (
-    <section className="hero-surface px-10 py-10">
+    <section className="hero-surface px-6 py-8 sm:px-10 sm:py-10">
       <HeroGlow />
       <div className="relative flex flex-wrap items-end justify-between gap-6">
         <div className="min-w-0">
           <p className="eyebrow">
             <span className="size-1.5 rounded-full bg-rose-400" /> {eyebrow}
           </p>
-          <h1 className="mt-3 text-4xl font-bold tracking-tight">{title}</h1>
+          <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">{title}</h1>
           {subtitle && <p className="mt-3 max-w-2xl text-white/80">{subtitle}</p>}
           {stats && (
-            <div className="mt-8 flex flex-wrap gap-10">
+            <div className="mt-8 flex flex-wrap gap-x-10 gap-y-5">
               {stats.map((s) => (
                 <div key={s.label}>
                   <p className="text-3xl font-bold">{s.value}</p>

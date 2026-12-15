@@ -60,13 +60,14 @@ def list_inquiries(session: Session = Depends(get_session), _: StaffUser = Inqui
 def create_inquiries(body: InquiryCreateIn, session: Session = Depends(get_session), user: StaffUser = InquiryManagers):
     created = []
     agent = get_agent_llm()
-    for code in dict.fromkeys(body.course_codes):
+    codes = list(dict.fromkeys(body.course_codes))
+    if unknown := [c for c in codes if not session.get(Course, c)]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown course {', '.join(unknown)}.")
+    for code in codes:
         course = session.get(Course, code)
-        if not course:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown course {code}.")
         with llm_session(session, "course", code):  # Claude drafts the questions; an admin approves them
             created.append(create_inquiry(session, course, body.intake, list(body.audiences), user.email, agent))
-    session.commit()
+        session.commit()  # one course at a time: the next draft must not hold this one's write lock
     return [inquiry_json(session, i) for i in created]
 
 

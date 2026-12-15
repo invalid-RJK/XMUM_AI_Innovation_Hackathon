@@ -4,7 +4,7 @@ import io
 
 import pytest
 
-from app.services.assessments.assessment_drafter import DraftedAssessment, outline, problems, share_out, write_contents
+from app.services.assessments.assessment_drafter import assessment_kind, DraftedAssessment, outline, problems, share_out, write_contents
 from app.services.export.syllabus_docx_writer import build_docx
 from app.services.export.syllabus_pdf_writer import build_pdf
 from app.services.ingest.document_text_extractor import extract_document
@@ -40,8 +40,10 @@ def test_outline_kinds_scopes_and_weights(catalog_course):
     items = outline(catalog_course("SOF106").plan, {"quiz 1": "7 Oct 2026"})
     by_name = {i["name"]: i for i in items}
     assert "Team formation form" not in by_name  # handed in, not marked
-    assert {i["kind"] for i in items} == {"quiz", "assignment", "midterm", "presentation", "final_project", "final_exam"}
-    assert by_name["Final project demo"]["kind"] == "presentation" and by_name["Midterm project demo"]["kind"] == "midterm"
+    assert {i["kind"] for i in items} == {"quiz", "assignment", "presentation", "final_project", "final_exam"}
+    assert by_name["Midterm project demo"]["kind"] == "presentation"  # a demo, not a written exam
+    assert assessment_kind("Midterm exam", 8, 14) == assessment_kind("Midterm", 8, 14) == "midterm"
+    assert by_name["Final project demo"]["kind"] == "presentation"
     assert by_name["Quiz 1"]["date"] == "7 Oct 2026" and len(by_name["Quiz 1"]["scope"]) == 4
     assert by_name["Quiz 2"]["scope"][0].startswith("Week 8")  # week 8's own topic came after the midterm's scope
     assert sum(i["weight"] for i in items) == 100 and all(i["weight"] > 0 for i in items)

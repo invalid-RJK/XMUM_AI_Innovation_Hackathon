@@ -64,6 +64,13 @@ def hard_topics(insights: dict[str, dict[str, Any]] | None) -> dict[int, tuple[f
     return out
 
 
+# For every system prompt that gets the <survey> block.
+SURVEY_READING_RULE = """
+Reading the <survey>: a mean answer is an average rating, never a number or share of people. Write "average agreement
+3.6 out of 5", never "3.6/5 students said". A mean between 2.5 and 3.5 is neutral: it supports no claim.
+Only the percentages are shares of respondents. Cite only figures that are in the data."""
+
+
 def insights_for_prompt(insights: dict[str, dict[str, Any]] | None) -> str:
     """The <survey> block given to Claude. Aggregates only; question wording is neutralized like any saved text."""
     lines = ["<survey>"]
@@ -74,8 +81,8 @@ def insights_for_prompt(insights: dict[str, dict[str, Any]] | None) -> str:
             lines.append(f"Share of {group}s who find each week's original topic hard or very hard: "
                          + ", ".join(f"wk{w}: {round(s * 100)}%" for w, s in g["topicShares"].items()))
         for a in g["answers"]:
-            unit = "h/week" if a["kind"] == "number" else "/5 (5 = strongly agree)"
-            lines.append(f'{group}s, {a["part"]} question "{neutralize(a["prompt"], max_len=300)}": average {a["mean"]:g}{unit}')
+            unit = " (a number, usually hours)" if a["kind"] == "number" else " on a scale from 1 = strongly disagree to 5 = strongly agree"
+            lines.append(f'{group}s, {a["part"]} question "{neutralize(a["prompt"], max_len=300)}": mean answer {a["mean"]:g}{unit}')
     if len(lines) == 1:
         lines.append("No group had enough responses.")
     lines.append("</survey>")
