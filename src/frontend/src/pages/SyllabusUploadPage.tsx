@@ -4,6 +4,7 @@ import { Check, FileUp, TriangleAlert } from "lucide-react";
 import type { AssessmentPlan, CourseDetail, CourseDraft, CourseSummary, SyllabusParsePreview } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
+import { useElapsedSeconds } from "../hooks/useElapsedSeconds";
 import PageHero from "../components/common/PageHero";
 import CourseDraftForm from "../components/courses/CourseDraftForm";
 
@@ -20,6 +21,7 @@ export default function SyllabusUploadPage() {
   const [preview, setPreview] = useState<SyllabusParsePreview | null>(null);
   const [draft, setDraft] = useState<CourseDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const waited = useElapsedSeconds(busy);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [replace, setReplace] = useState(false);
@@ -27,6 +29,7 @@ export default function SyllabusUploadPage() {
   const exists = !!draft && !!courses?.some((c) => c.code === draft.code);
 
   const upload = async (file: File) => {
+    if (busy) return;
     if (file.size > MAX_UPLOAD_BYTES) {
       setError("This file is larger than 4 MB. Save a smaller copy (for example without images) and upload that.");
       return;
@@ -41,6 +44,7 @@ export default function SyllabusUploadPage() {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      if (input.current) input.current.value = ""; // so the same file can be chosen again after an error
     }
   };
 
@@ -96,9 +100,9 @@ export default function SyllabusUploadPage() {
           <div className="grid size-14 place-items-center rounded-2xl bg-navy-900 text-white">
             <FileUp className="size-6" />
           </div>
-          <p className="text-lg font-semibold">{busy ? "Reading syllabus..." : "Drop a syllabus here or click to choose"}</p>
+          <p className="text-lg font-semibold">{busy ? `Reading syllabus... ${waited} s` : "Drop a syllabus here or click to choose"}</p>
           <p className="text-sm text-slate-500">.docx or .pdf, up to 4 MB</p>
-          <input ref={input} type="file" accept=".docx,.pdf" className="sr-only" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+          <input ref={input} type="file" accept=".docx,.pdf" className="sr-only" disabled={busy} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
         </label>
       )}
 
@@ -136,12 +140,13 @@ export default function SyllabusUploadPage() {
               setPreview(null);
               setDraft(null);
             }}
+            disabled={busy}
             className="btn-ghost"
           >
             Upload a different file
           </button>
           <button onClick={save} disabled={busy || !courses} className="btn-primary">
-            <Check className="size-4" /> {busy ? "Drafting, this can take a few minutes..." : "Save and draft assessments"}
+            <Check className="size-4" /> {busy ? `Drafting, usually about a minute... ${waited} s` : "Save and draft assessments"}
           </button>
         </div>
       )}

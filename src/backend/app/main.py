@@ -52,11 +52,17 @@ for router in (auth_routes.router, course_routes.router, inquiry_routes.router, 
     app.include_router(router)
 
 
+# Closing an inquiry can take minutes with Claude. Pages that do not show inquiries must not wait for it, least of
+# all a document upload: its own Claude time would come on top, close to the function limit.
+NO_SWEEP = ("/api/cron", "/api/health", "/api/auth", "/api/syllabi", "/api/courses", "/api/course-assessments")
+
+
 @app.middleware("http")
 async def close_expired_on_request(request: Request, call_next):
     """Without the background watcher (serverless), close inquiries past their deadline before
     answering, so pages and survey links never act on a stale 'ongoing' inquiry."""
-    if not settings.deadline_watcher and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/cron"):
+    path = request.url.path
+    if not settings.deadline_watcher and path.startswith("/api/") and not path.startswith(NO_SWEEP):
         try:
             await run_in_threadpool(sweep_expired_if_due, settings.request_sweep_interval)
         except Exception:  # never fail the request because of the sweep

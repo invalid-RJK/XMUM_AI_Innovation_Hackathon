@@ -13,6 +13,7 @@ Vercel's function limit. Any failure raises `LLMFailed`; callers then use their 
 import json
 import logging
 import os
+import random
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -34,6 +35,7 @@ T = TypeVar("T", bound=BaseModel)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MODELS_WITH_SERVER_FALLBACK = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"}
 MIN_REQUEST_SECONDS = 15.0
+MAX_RETRIES = 2
 
 
 _SECRET_NAMES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BLOB_READ_WRITE_TOKEN", "CRON_SECRET", "LA_SECRET_KEY", "DATABASE_URL")
@@ -95,12 +97,22 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
+def _retry_wait(error: Exception, attempt: int) -> float:
+    """Seconds to wait: what the API asks for (at most 20), or 1, 2, ... The jitter spreads parallel requests."""
+    response = getattr(error, "response", None)
+    try:
+        seconds = float(response.headers["retry-after"])
+    except (AttributeError, KeyError, ValueError):
+        seconds = 2.0 ** attempt
+    return min(max(seconds, 0.0), 20.0) + random.random()
+
+
 class ClaudeAgent:
     def __init__(self, client: Any | None = None, *, model: str | None = None, fast_model: str | None = None):
         if client is None:
             import anthropic
 
-            client = anthropic.Anthropic(max_retries=1)
+            client = anthropic.Anthropic()
         self.client = client
         self.model = model or settings.llm_model
         self.fast_model = fast_model or settings.llm_fast_model
@@ -138,8 +150,25 @@ class ClaudeAgent:
             calls.append(call)
         log.info("claude %s %s %s (%sms)%s", task, model, status, call.duration_ms, f": {scrub(error)[:200]}" if error else "")
 
-    def _client(self):
-        return self.client.with_options(timeout=self._timeout())
+    def _send(self, call: Callable[[Any], T]) -> T:
+        """Run one request, retrying rate limits, server errors and lost connections while there is time. A timeout is
+        not retried: the SDK's own retries would double the wait and overrun the session's budget."""
+        import anthropic
+
+        for attempt in range(MAX_RETRIES + 1):
+            client = self.client.with_options(timeout=self._timeout(), max_retries=0)
+            try:
+                return call(client)
+            except anthropic.APITimeoutError:
+                raise
+            except (anthropic.APIConnectionError, anthropic.RateLimitError, anthropic.InternalServerError) as e:
+                wait = _retry_wait(e, attempt)
+                deadline = _deadline.get()
+                if attempt == MAX_RETRIES or (deadline and deadline - time.monotonic() - wait < MIN_REQUEST_SECONDS):
+                    raise
+                log.info("claude request failed (%s); retrying in %.1fs", type(e).__name__, wait)
+                time.sleep(wait)
+        raise AssertionError("unreachable")
 
     # ---------- one structured answer ----------
     def structured(self, task: str, *, system: str, prompt: str, output: type[T], model: str | None = None,
@@ -148,7 +177,7 @@ class ClaudeAgent:
         request = {"system": system, "prompt": prompt, "output": output.__name__, "effort": effort}
         started = time.monotonic()
         try:
-            response = self._client().beta.messages.parse(
+            response = self._send(lambda client: client.beta.messages.parse(
                 model=model,
                 max_tokens=max_tokens,
                 system=system,
@@ -156,7 +185,7 @@ class ClaudeAgent:
                 output_format=output,
                 output_config={"effort": effort},
                 **self._fallback_params(model),
-            )
+            ))
         except LLMFailed:
             raise
         except Exception as e:  # API errors, timeouts, schema/validation errors
@@ -190,7 +219,7 @@ class ClaudeAgent:
             request = ({"system": system, "prompt": prompt, "tools": [t["name"] for t in tools], "effort": effort}
                        if turn == 0 else {"turn": turn, "sent": messages[-1]["content"]})
             try:
-                response = self._client().beta.messages.create(
+                response = self._send(lambda client: client.beta.messages.create(
                     model=model,
                     max_tokens=16000,
                     system=system,
@@ -199,7 +228,7 @@ class ClaudeAgent:
                     output_config={"effort": effort},
                     cache_control={"type": "ephemeral"},  # the growing conversation prefix is reused every turn
                     **self._fallback_params(model),
-                )
+                ))
             except LLMFailed:
                 raise
             except Exception as e:

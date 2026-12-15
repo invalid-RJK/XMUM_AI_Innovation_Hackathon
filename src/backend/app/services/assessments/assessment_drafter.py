@@ -36,7 +36,7 @@ DEFAULTS: dict[str, tuple[int, int, int | None, int]] = {
 # The marks of these are earned question by question. Projects and presentations are marked by their criteria;
 # their questions are what the examiners ask afterwards.
 MARKED_BY_QUESTION = ("quiz", "assignment", "midterm", "final_exam")
-PARALLEL_REQUESTS = 4
+PARALLEL_REQUESTS = 8
 _PRESENTATION = re.compile(r"\b(presentation|demo|viva|pitch)\b", re.I)
 
 
@@ -294,7 +294,9 @@ def write_contents(items: list[dict[str, Any]], all_items: list[dict[str, Any]],
         except LLMFailed as e:
             log.warning("Claude could not draft %s (%s); the template is used.", item["id"], e)
 
+    # The longest papers first, so that the whole draft does not end up waiting for the final exam alone.
+    ordered = sorted(items, key=lambda i: DEFAULTS[i["kind"]][3], reverse=True)
     with ThreadPoolExecutor(PARALLEL_REQUESTS) as pool:
         # Each task gets its own copy of the context: the time budget and the audit list live there.
-        for future in [pool.submit(copy_context().run, draft, item) for item in items]:
+        for future in [pool.submit(copy_context().run, draft, item) for item in ordered]:
             future.result()

@@ -1,10 +1,16 @@
 """Step 1a: pull plain text paragraphs and tables out of an uploaded syllabus."""
 
 import io
+import time
 from dataclasses import dataclass, field
 
 import pdfplumber
 from docx import Document
+
+# Reading PDF pages is slow (about 0.1 s each, more when deployed). A syllabus is a few pages long, so a book-sized
+# file is cut off, with a warning, instead of keeping the person waiting. The time limit is for pages full of drawings.
+MAX_PDF_PAGES = 40
+MAX_PDF_SECONDS = 20.0
 
 
 @dataclass
@@ -13,6 +19,7 @@ class ExtractedDocument:
     paragraphs: list[str] = field(default_factory=list)
     # tables[t][row][col] -> cell text (may contain newlines)
     tables: list[list[list[str]]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # shown to the admin who reviews the result
 
     @property
     def full_text(self) -> str:
@@ -56,12 +63,20 @@ def _extract_docx(data: bytes) -> ExtractedDocument:
 def _extract_pdf(data: bytes) -> ExtractedDocument:
     paragraphs: list[str] = []
     tables: list[list[list[str]]] = []
+    warnings: list[str] = []
+    started = time.monotonic()
     with pdfplumber.open(io.BytesIO(data)) as pdf:
-        for page in pdf.pages:
+        total = len(pdf.pages)
+        for n, page in enumerate(pdf.pages):
+            if n >= MAX_PDF_PAGES or time.monotonic() - started > MAX_PDF_SECONDS:
+                warnings.append(f"Only the first {n} of {total} pages were read. If the weekly schedule comes later, "
+                                "upload a file with just the syllabus pages.")
+                break
             text = page.extract_text() or ""
             paragraphs += [line.strip() for line in text.splitlines() if line.strip()]
             for table in page.extract_tables():
                 rows = [[(cell or "").strip() for cell in row] for row in table if any(row)]
                 if rows:
                     tables.append(rows)
-    return ExtractedDocument(kind="pdf", paragraphs=paragraphs, tables=tables)
+            page.close()  # free the parsed page
+    return ExtractedDocument(kind="pdf", paragraphs=paragraphs, tables=tables, warnings=warnings)
