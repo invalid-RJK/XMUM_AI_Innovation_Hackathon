@@ -48,7 +48,7 @@ def _questions(session: Session, inquiry: Inquiry, group: RespondentGroup) -> li
         .where(SurveyQuestion.inquiry_id == inquiry.id, SurveyQuestion.group == group)
         .order_by(SurveyQuestion.position)
     ).all()
-    return [{"key": q.key, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required} for q in rows]
+    return [{"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required} for q in rows]
 
 
 def _is_open(inquiry: Inquiry) -> bool:

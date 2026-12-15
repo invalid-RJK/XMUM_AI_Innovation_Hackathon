@@ -1,15 +1,19 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, FileUp, TriangleAlert } from "lucide-react";
-import type { CourseDetail, CourseDraft, SyllabusParsePreview } from "../types/domain";
+import type { AssessmentPlan, CourseDetail, CourseDraft, CourseSummary, SyllabusParsePreview } from "../types/domain";
 import { api } from "../api/apiClient";
+import { useApiResource } from "../hooks/useApiResource";
 import PageHero from "../components/common/PageHero";
 import CourseDraftForm from "../components/courses/CourseDraftForm";
 
 /** Matches the backend limit (Vercel accepts request bodies up to 4.5 MB). */
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-/** Ingest (CLAUDE.md step 1): upload -> extracted preview -> human review -> save. */
+/**
+ * Ingest (CLAUDE.md step 1): upload a proposed syllabus -> extracted preview -> human review -> draft its assessments.
+ * A course that already exists keeps its original syllabus (surveys and proposals build on it) unless asked otherwise.
+ */
 export default function SyllabusUploadPage() {
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
@@ -18,6 +22,9 @@ export default function SyllabusUploadPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [replace, setReplace] = useState(false);
+  const { data: courses } = useApiResource<CourseSummary[]>("/api/courses");
+  const exists = !!draft && !!courses?.some((c) => c.code === draft.code);
 
   const upload = async (file: File) => {
     if (file.size > MAX_UPLOAD_BYTES) {
@@ -38,7 +45,7 @@ export default function SyllabusUploadPage() {
   };
 
   const save = async () => {
-    if (!draft) return;
+    if (!draft || !preview) return;
     setBusy(true);
     setError("");
     try {
@@ -47,8 +54,9 @@ export default function SyllabusUploadPage() {
         objectives: draft.objectives.map((x) => x.trim()).filter(Boolean),
         texts: draft.texts.map((x) => x.trim()).filter(Boolean),
       };
-      await api.post<CourseDetail>("/api/courses", body);
-      navigate("/courses");
+      if (!exists || replace) await api.post<CourseDetail>("/api/courses", body);
+      await api.post<AssessmentPlan>(`/api/course-assessments/${draft.code}`, { plan: body.plan, dates: preview.dates, filename: preview.filename });
+      navigate(`/assessments/${draft.code}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -59,12 +67,12 @@ export default function SyllabusUploadPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <PageHero
-        eyebrow="UPLOAD SYLLABUS"
-        title={preview ? `Review: ${preview.filename}` : "Add a course from its syllabus."}
+        eyebrow="UPLOAD PROPOSED SYLLABUS"
+        title={preview ? `Review: ${preview.filename}` : "Draft assessments from a proposed syllabus."}
         subtitle={
           preview
-            ? "Check what was extracted, fix anything that is wrong, then save. Nothing is stored as a course until you save."
-            : "Upload the syllabus as DOCX or PDF. The course details and week-by-week schedule are extracted for you to review."
+            ? "Check what was extracted, especially the assessments of each week, then draft the questions, answers, criteria and marks."
+            : "Upload it as DOCX or PDF, for example a proposed syllabus exported from this portal. You review what was read before anything is saved."
         }
       />
 
@@ -109,6 +117,16 @@ export default function SyllabusUploadPage() {
 
       {draft && <CourseDraftForm draft={draft} onChange={setDraft} />}
 
+      {exists && (
+        <label className="card flex items-start gap-3 px-5 py-4 text-sm">
+          <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="mt-0.5 size-4 accent-navy-900" />
+          <span>
+            <b>Also replace the syllabus on file for {draft.code}</b>
+            <span className="block text-slate-500">New surveys will use it. Leave this off to draft assessments only; the weekly plan above is used either way.</span>
+          </span>
+        </label>
+      )}
+
       {error && <p className="card border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">{error}</p>}
 
       {draft && (
@@ -122,8 +140,8 @@ export default function SyllabusUploadPage() {
           >
             Upload a different file
           </button>
-          <button onClick={save} disabled={busy} className="btn-primary">
-            <Check className="size-4" /> Save course
+          <button onClick={save} disabled={busy || !courses} className="btn-primary">
+            <Check className="size-4" /> {busy ? "Drafting, this can take a few minutes..." : "Save and draft assessments"}
           </button>
         </div>
       )}

@@ -9,7 +9,7 @@ neither their comments nor themes are used, and they are never sent to Claude.
 
 import re
 from collections import defaultdict
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel
 

@@ -33,13 +33,16 @@ _ADDED_COLUMNS = [
     ("inquiry", "questions_approved_by", "VARCHAR"),
     ("course", "classes_per_week", "INTEGER NOT NULL DEFAULT 2"),
     ("course", "class_minutes", "INTEGER NOT NULL DEFAULT 90"),
+    ("surveyquestion", "part", "VARCHAR NOT NULL DEFAULT 'timetable'"),
 ]
 
 
 def create_tables() -> None:
     import app.models  # noqa: F401  (registers tables)
 
-    SQLModel.metadata.create_all(engine)
+    with engine.begin() as conn:
+        _lock_migration(conn)  # new tables too: two instances must not both run CREATE TABLE
+        SQLModel.metadata.create_all(conn)
     _add_missing_columns()
     _add_unique_indexes()
 

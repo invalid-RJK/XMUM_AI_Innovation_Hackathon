@@ -163,7 +163,7 @@ def questions(inquiry_id: str, session: Session = Depends(get_session), _: Staff
     ).all()
     out: dict[str, list] = {"student": [], "lecturer": []}
     for q in rows:
-        out[q.group.value].append({"key": q.key, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required})
+        out[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required})
     return out
 
 
@@ -179,7 +179,8 @@ def simulate_responses(inquiry_id: str, body: SimulateIn, session: Session = Dep
     if body.group not in inquiry.audiences:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"This inquiry does not survey {body.group}s.")
     course = session.get(Course, inquiry.course_code)
-    for answers in simulate_answers(course, body.group, body.count, random.Random()):
+    asked = questions(inquiry_id, session)[body.group]
+    for answers in simulate_answers(course, body.group, body.count, random.Random(), asked):
         session.add(SurveyResponse(inquiry_id=inquiry.id, group=RespondentGroup(body.group), answers=answers, submitted_at=now_iso()))
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="simulated_responses", actor=user.email,
                  detail={"group": body.group, "count": body.count})

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Check, ChevronDown, Download, FileText, FileType2, Lock, Pencil, Sparkles, TriangleAlert, X } from "lucide-react";
 import type { Inquiry, ScheduleProposal, SyllabusDocument, WorkflowAction } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
-import { isLecturer, useSession } from "../state/sessionStore";
 import PageHero from "../components/common/PageHero";
 import InquiryStatusBadge from "../components/common/InquiryStatusBadge";
 import WorkloadChart from "../components/proposals/WorkloadChart";
@@ -13,14 +12,11 @@ import ApprovalWorkflowPanel from "../components/proposals/ApprovalWorkflowPanel
 import SyllabusDocumentEditor from "../components/proposals/SyllabusDocumentEditor";
 import { PROPOSAL_STATUS_LABELS } from "../components/proposals/proposalStatus";
 
-/** Proposed syllabus for a closed inquiry: analysis, approval workflow, edit and export. */
+/** Proposed syllabus for a closed inquiry: analysis, approval workflow, edit and export. Lecturers use PlanReviewPage. */
 export default function SyllabusProposalPage() {
   const { inquiryId = "" } = useParams();
-  const navigate = useNavigate();
-  // Lecturers can't see inquiries; they open a proposal only while it waits for their review.
-  const lecturer = isLecturer(useSession()?.user.role);
   const proposalRes = useApiResource<ScheduleProposal>(`/api/proposals/by-inquiry/${inquiryId}`);
-  const { data: inquiry } = useApiResource<Inquiry>(lecturer ? null : `/api/inquiries/${inquiryId}`);
+  const { data: inquiry } = useApiResource<Inquiry>(`/api/inquiries/${inquiryId}`);
   const proposal = proposalRes.data;
 
   const [editing, setEditing] = useState(false);
@@ -36,7 +32,7 @@ export default function SyllabusProposalPage() {
       <div className="card mx-auto max-w-xl p-10 text-center">
         <p className="text-slate-600">{proposalRes.error}</p>
         <Link to="/" className="btn-primary mt-6">
-          <ArrowLeft className="size-4" /> {lecturer ? "Back to my surveys" : "Back to inquiries"}
+          <ArrowLeft className="size-4" /> Back to inquiries
         </Link>
       </div>
     );
@@ -72,8 +68,6 @@ export default function SyllabusProposalPage() {
 
   const onAction = async (action: WorkflowAction, comment: string) => {
     await run(() => api.post<ScheduleProposal>(`/api/proposals/${proposal.id}/actions`, { action, comment }));
-    // Once a lecturer has decided, the proposal leaves their stage and is no longer visible to them.
-    if (lecturer) navigate("/", { replace: true });
   };
 
   const reviseWithAgent = () =>

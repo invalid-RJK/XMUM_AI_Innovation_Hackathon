@@ -41,7 +41,7 @@ export default function LecturerHomePage() {
             {reviews.map((r) => (
               <li key={r.proposalId}>
                 <Link
-                  to={`/syllabus/${r.inquiryId}`}
+                  to={`/reviews/${r.inquiryId}`}
                   className="card flex items-center gap-4 px-5 py-4 transition hover:border-navy-700/30 hover:shadow-md"
                 >
                   <div className="grid size-11 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200">

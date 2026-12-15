@@ -141,7 +141,7 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
                 <div className="min-w-0 flex-1 px-5 py-4">
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1 space-y-1">
-                      <Editable editing={editing} value={w.topic} onChange={(v) => patchWeek(w.id, { topic: v })} className="font-semibold" />
+                      <Editable editing={editing} value={original ? (w.originalTopic ?? w.topic) : w.topic} onChange={(v) => patchWeek(w.id, { topic: v })} className="font-semibold" />
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <span className="inline-flex items-center gap-1 text-xs text-slate-500">
                           <Clock className="size-3.5" /> {s.classesPerWeek} × {s.classMinutes} min
@@ -176,6 +176,11 @@ export default function SyllabusDocumentEditor({ document: s, editing, view, onV
                       <p>
                         Workload: <b>{w.originalHours}h</b> originally → <b>{w.hours}h</b> proposed.
                       </p>
+                      {w.originalTopic && w.originalTopic !== w.topic && (
+                        <p className="mt-1">
+                          Topic: <b>{w.originalTopic}</b> originally → <b>{w.topic}</b> proposed.
+                        </p>
+                      )}
                       {assessments
                         .filter((a) => a.week !== a.originalWeek && (a.week === w.week || a.originalWeek === w.week))
                         .map((a) => (
@@ -229,6 +234,14 @@ function KindChip({ kind, text }: { kind: AssessmentKind; text: string }) {
   );
 }
 
+/** Assessments that carry proposed topics; for the others the scope is enough. */
+const TOPIC_LABELS: Partial<Record<AssessmentKind, string>> = {
+  midterm: "Exam topics",
+  assignment: "Assignment topics",
+  final_project: "Proposed project topics",
+  final_exam: "Exam topics",
+};
+
 const KIND_ORDER: AssessmentKind[] = ["quiz", "midterm", "assignment", "final_project", "final_exam", "other"];
 
 /** Dated assessments with their scope, topics and details: quizzes, midterms, assignments, final project, final exam. */
@@ -269,7 +282,7 @@ function AssessmentSchedule({
       <div className="space-y-3">
         {sorted.map((a) => {
           const highlight = !original && a.changed;
-          const topicLabel = a.kind === "final_project" ? "Proposed project topics" : "Assignment topics";
+          const topicLabel = TOPIC_LABELS[a.kind];
           return (
             <div key={a.id} className={`rounded-2xl border p-5 ${highlight ? "border-indigo-200 bg-indigo-50/40" : "border-slate-200 bg-white"}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -330,7 +343,7 @@ function AssessmentSchedule({
                   )}
                 </div>
                 <div className="space-y-3">
-                  {(a.kind === "assignment" || a.kind === "final_project") && (
+                  {topicLabel && (
                     <div>
                       <p className="label-caps mb-1">{topicLabel.toUpperCase()}</p>
                       {editing ? (

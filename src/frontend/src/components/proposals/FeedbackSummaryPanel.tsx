@@ -1,5 +1,6 @@
 import { EyeOff, MessageSquareQuote, Sparkles, TriangleAlert } from "lucide-react";
-import type { FeedbackAnalysis, Group } from "../../types/domain";
+import type { FeedbackAnalysis, Group, SurveyInsights } from "../../types/domain";
+import { SURVEY_PARTS } from "../survey/surveyParts";
 
 /** What the anonymous respondents said: trigger result per group + comment themes. */
 export default function FeedbackSummaryPanel({ analysis, baselineText }: { analysis: FeedbackAnalysis; baselineText: string }) {
@@ -51,6 +52,8 @@ export default function FeedbackSummaryPanel({ analysis, baselineText }: { analy
         })}
       </div>
 
+      {groups.map((g) => analysis.survey?.[g] && <SurveyAnswers key={g} group={g} survey={analysis.survey[g]} />)}
+
       {analysis.themes.length > 0 && (
         <div className="mt-5">
           <p className="label-caps">COMMENT THEMES</p>
@@ -74,5 +77,40 @@ export default function FeedbackSummaryPanel({ analysis, baselineText }: { analy
         </div>
       )}
     </section>
+  );
+}
+
+/** Average answers of one group to both survey parts. */
+function SurveyAnswers({ group, survey }: { group: Group; survey: SurveyInsights }) {
+  return (
+    <div className="mt-5">
+      <p className="label-caps">SURVEY AVERAGES · {group === "student" ? "STUDENTS" : "LECTURERS"}</p>
+      <div className="mt-3 grid gap-4 md:grid-cols-2">
+        {SURVEY_PARTS.map((p) => (
+          <div key={p.part} className="rounded-xl border border-slate-200 p-4 text-sm">
+            <p className="font-semibold">{p.title}</p>
+            {p.part === "difficulty" && (
+              <p className="mt-2 text-slate-600">
+                {survey.courseDifficulty !== null && <>Course difficulty: <b>{survey.courseDifficulty}/5</b>. </>}
+                {survey.hardWeeks.length > 0 ? <>Hard topics: weeks <b>{survey.hardWeeks.join(", ")}</b>.</> : "No topic stands out as hard."}
+              </p>
+            )}
+            <ul className="mt-2 space-y-1.5 text-slate-600">
+              {survey.answers
+                .filter((a) => a.part === p.part)
+                .map((a) => (
+                  <li key={a.key} className="flex items-start justify-between gap-4">
+                    <span>{a.prompt}</span>
+                    <b className="shrink-0 text-slate-900">
+                      {a.mean}
+                      {a.kind === "number" ? " h" : " / 5"}
+                    </b>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -67,7 +67,60 @@ export interface SyllabusParsePreview {
   semesterLine: string;
   finalExamLabel: string;
   warnings: string[];
+  /** Assessment dates found in a syllabus exported by this portal, by assessment name. */
+  dates: Record<string, string>;
   course: CourseDraft;
+}
+
+export type CourseAssessmentKind = "quiz" | "assignment" | "midterm" | "presentation" | "final_project" | "final_exam";
+export type AssessmentPlanStatus = "DRAFT" | "DEPT_REVIEW" | "CHANGES_REQUESTED" | "APPROVED";
+
+/** One full assessment of a course (Course Assessments pages). */
+export interface CourseAssessment {
+  id: string;
+  name: string;
+  kind: CourseAssessmentKind;
+  /** null: held in the exam period. */
+  week: number | null;
+  date: string;
+  /** Percent of the course grade. */
+  weight: number;
+  marks: number;
+  minutes: number | null;
+  instructions: string;
+  scope: string[];
+  questions: { question: string; answer: string; marks: number }[];
+  criteria: { name: string; description: string; marks: number }[];
+  method: "llm" | "template" | "edited";
+}
+
+export interface AssessmentPlan {
+  id: string;
+  courseCode: string;
+  version: number;
+  status: AssessmentPlanStatus;
+  source: "upload" | "proposal" | "course";
+  sourceFilename: string | null;
+  weeks: { week: number; topic: string }[];
+  items: CourseAssessment[];
+  /** What must be fixed before the plan can be sent for approval. */
+  problems: string[];
+  canEdit: boolean;
+  allowedActions: ("submit" | "approve" | "request_changes")[];
+  reviews: { action: "submit" | "approve" | "request_changes"; actorEmail: string; actorRole: StaffRole; comment: string; createdAt: string }[];
+  agentAvailable: boolean;
+  updatedAt: string;
+}
+
+/** GET /api/course-assessments/:code */
+export interface CourseAssessments {
+  course: CourseSummary;
+  plan: AssessmentPlan | null;
+}
+
+/** GET /api/course-assessments */
+export interface CourseWithAssessments extends CourseSummary {
+  assessments: { status: AssessmentPlanStatus; version: number; kinds: Partial<Record<CourseAssessmentKind, number>>; updatedAt: string } | null;
 }
 
 /**
@@ -113,6 +166,8 @@ export interface SyllabusWeek {
   week: number;
   date: string;
   topic: string;
+  /** Missing on proposals drafted before topics were part of the proposal. */
+  originalTopic?: string;
   /** Internal: the deliverables in this week, joined with " + " (shown through `assessments`). */
   due: string;
   originalDue: string;
@@ -135,7 +190,7 @@ export interface Assessment {
   originalDate: string;
   /** Topics covered, e.g. "Week 3: Requirements Engineering". */
   scope: string[];
-  /** Assignment tasks, or proposed final-project topics. */
+  /** Assignment tasks, proposed final-project topics, or the topics a midterm or final exam focuses on. */
   topics: string[];
   details: string;
   changed: boolean;
@@ -189,6 +244,16 @@ export interface FeedbackAnalysis {
   overview?: string;
   proposalMethod?: "llm" | "rule-based";
   validatorWarnings?: string[];
+  /** Aggregates of both survey parts, for groups with enough responses only. */
+  survey?: Partial<Record<Group, SurveyInsights>>;
+}
+
+export interface SurveyInsights {
+  courseDifficulty: number | null;
+  /** Share of respondents who find each original week's topic hard or very hard. */
+  topicShares: Record<string, number>;
+  hardWeeks: number[];
+  answers: { key: string; part: SurveyPart; prompt: string; kind: QuestionKind; mean: number }[];
 }
 
 export type WorkflowAction = "submit" | "approve" | "request_revision" | "reject";
@@ -236,8 +301,12 @@ export interface AuditEntry {
 
 export type QuestionKind = "week_grid" | "likert" | "number" | "text";
 
+/** Part 1: timetable and managing time around assessments. Part 2: how hard the course itself is. */
+export type SurveyPart = "timetable" | "difficulty";
+
 export interface SurveyQuestion {
   key: string;
+  part: SurveyPart;
   kind: QuestionKind;
   prompt: string;
   required: boolean;
@@ -283,6 +352,28 @@ export interface PendingReview {
   revision: number;
   changedWeeks: number;
   updatedAt: string;
+}
+
+/** A reviewed plan sent between staff: GET /api/shared-plans. */
+export interface SharedPlan {
+  id: string;
+  courseCode: string;
+  courseName: string;
+  intake: string;
+  revision: number;
+  decision: WorkflowAction;
+  comment: string;
+  senderName: string;
+  senderEmail: string;
+  recipients: { email: string; name: string }[];
+  sentByMe: boolean;
+  unread: boolean;
+  createdAt: string;
+}
+
+/** GET /api/shared-plans/:id: the plan as it was when it was sent. */
+export interface SharedPlanDetail extends SharedPlan {
+  document: SyllabusDocument;
 }
 
 /** GET /api/auth/options. Demo accounts are only listed on local/demo setups. */

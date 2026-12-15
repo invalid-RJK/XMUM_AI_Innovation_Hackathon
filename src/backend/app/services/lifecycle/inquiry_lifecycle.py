@@ -1,7 +1,7 @@
 """Inquiry lifecycle: planned -> ongoing -> closed, and the closing pipeline.
 
-Closing runs: Trigger Engine (step 4) -> Analyzer (step 5) -> Proposer (step 6)
-and stores a ScheduleProposal in status PROPOSED. Nothing is ever applied
+Closing runs: Trigger Engine (step 4) -> Analyzer (step 5) -> Proposer (step 6: deadlines,
+weekly topics, assessment plan) and stores a ScheduleProposal in status PROPOSED. Nothing is ever applied
 automatically; the approval workflow (step 7) is entirely human.
 """
 
@@ -28,11 +28,13 @@ from app.models import (
     TriggerEvent,
 )
 from app.services.analysis.feedback_analyzer import analyze_feedback
+from app.services.analysis.survey_insights import survey_insights
 from app.services.llm.claude_agent import LLMFailed, llm_session
 from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import add_assessment_plan
 from app.services.proposal.claude_proposer import propose_with_claude
 from app.services.proposal.schedule_proposer import ProposalDraft, propose_schedule
+from app.services.proposal.topic_planner import plan_topics, topic_summary
 from app.services.survey.question_set_builder import design_question_set, normalize_question_set
 from app.services.trigger.overload_trigger_engine import (
     TriggerConfig,
@@ -166,6 +168,16 @@ def evaluate_inquiry(session: Session, inquiry: Inquiry, course: Course) -> tupl
     return decisions, answers
 
 
+def inquiry_insights(session: Session, inquiry: Inquiry, course: Course, decisions: list[TriggerDecision],
+                     answers: dict[str, list]) -> dict[str, dict[str, Any]]:
+    """Aggregates of both survey parts (timetable and difficulty) for the proposal steps."""
+    questions: dict[str, list[dict[str, Any]]] = {"student": [], "lecturer": []}
+    for q in session.exec(select(SurveyQuestion).where(SurveyQuestion.inquiry_id == inquiry.id).order_by(SurveyQuestion.position)):
+        questions[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt})
+    config = TriggerConfig(inquiry.baseline, inquiry.fraction, inquiry.min_responses)
+    return survey_insights(decisions, answers, questions, [w["week"] for w in course.plan], config)
+
+
 def close_inquiry(session: Session, inquiry: Inquiry, actor: str, agent: Any | None = None) -> ScheduleProposal:
     """Close an ongoing inquiry and draft its proposal. Two phases:
     1. Atomic claim, committed at once: several serverless instances (cron, page loads, the close
@@ -192,18 +204,28 @@ def close_inquiry(session: Session, inquiry: Inquiry, actor: str, agent: Any | N
 
 
 def draft_schedule(course: Course, intake: str, decisions: list[TriggerDecision], agent: Any | None,
-                   reviewer_comments: list[dict[str, str]] | None = None) -> tuple[ProposalDraft, str]:
-    """(draft, method). Claude's tool-use proposer when available and the trigger fired; otherwise
-    (or if Claude fails) the rule-based proposer. Either way the dated assessment plan (scopes, topics,
-    class timing) is then added to the document."""
+                   reviewer_comments: list[dict[str, str]] | None = None,
+                   insights: dict[str, Any] | None = None) -> tuple[ProposalDraft, str]:
+    """(draft, method). The semester timetable first: Claude's tool-use proposer when available and the
+    trigger fired; otherwise (or if Claude fails) the rule-based proposer. Then the weekly topics, from the
+    survey's difficulty part, and the dated assessment plan (scopes, topics, class timing).
+    `method` is the deadline step's, or the topic step's when only the topics had a reason to change."""
     draft, method = None, "rule-based"
-    if agent is not None and any(d.fired for d in decisions):
+    fired = any(d.fired for d in decisions)
+    if agent is not None and fired:
         try:
-            draft, method = propose_with_claude(agent, course, intake, decisions, reviewer_comments), "llm"
+            draft, method = propose_with_claude(agent, course, intake, decisions, reviewer_comments, insights), "llm"
         except LLMFailed as e:
             log.warning("Claude proposer failed (%s); using the rule-based proposer.", e)
     draft = draft or propose_schedule(course, intake, decisions)
-    add_assessment_plan(draft.document, course, draft.moves, agent, reviewer_comments)
+    overloaded = sorted({w for d in decisions if d.fired for w in d.flagged_weeks})
+    topic_method = plan_topics(draft.document, course, overloaded, insights, agent, reviewer_comments)
+    if topic_method:
+        draft.summary = f"{draft.summary} {topic_summary(draft.document, insights)}".strip()
+        draft.triggered = True
+        if not fired:
+            method = topic_method
+    add_assessment_plan(draft.document, course, draft.moves, agent, reviewer_comments, insights)
     return draft, method
 
 
@@ -226,11 +248,13 @@ def generate_proposal(session: Session, inquiry: Inquiry, agent: Any | None = No
                 created_at=now_iso(),
             )
         )
+    insights = inquiry_insights(session, inquiry, course, decisions, answers)
     with llm_session(session, "inquiry", inquiry.id):
         analysis = analyze_feedback(decisions, answers, len(course.plan), agent, course.plan)
-        draft, method = draft_schedule(course, inquiry.intake, decisions, agent)
+        draft, method = draft_schedule(course, inquiry.intake, decisions, agent, insights=insights)
     analysis["validatorWarnings"] = draft.warnings
     analysis["proposalMethod"] = method
+    analysis["survey"] = insights
 
     proposal = ScheduleProposal(
         id=uuid.uuid4().hex[:10],

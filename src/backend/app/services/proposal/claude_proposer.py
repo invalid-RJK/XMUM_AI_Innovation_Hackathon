@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.models import Course
+from app.services.analysis.survey_insights import insights_for_prompt
 from app.services.llm.claude_agent import ClaudeAgent, LLMFailed
 from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 from app.services.proposal.schedule_constraint_validator import (
@@ -40,6 +41,8 @@ How to work:
 - Every move is checked by code. Hard rules: exams never move; nothing moves into week 1 or into/out of the
   final week; at most {MAX_SHIFT_WEEKS} weeks earlier or later; no deliverables in holiday weeks; the target
   week must stay within the cap. If a move is rejected, read the errors and try another option.
+- The <survey> block has the average answers on the timetable, time management and topic difficulty. Use it to
+  choose between valid options, e.g. keep deadlines out of weeks whose topic respondents find hard.
 - hours: the student workload hours that travel with the item (usually 2-4).
 - rationale: one sentence for reviewers that cites the data (e.g. the share of respondents who rated the week heavy).
 - Reviewer comments (if any) are requests from authenticated staff about this proposal: follow them where the
@@ -229,7 +232,8 @@ class _Workspace:
 
 
 def propose_with_claude(agent: ClaudeAgent, course: Course, intake: str, decisions: list[TriggerDecision],
-                        reviewer_comments: list[dict[str, str]] | None = None) -> ProposalDraft:
+                        reviewer_comments: list[dict[str, str]] | None = None,
+                        insights: dict[str, Any] | None = None) -> ProposalDraft:
     """Raises LLMFailed if Claude cannot finish; the caller then uses the rule-based proposer."""
     ws = _Workspace(course, intake, decisions)
     if not ws.fired:
@@ -238,6 +242,7 @@ def propose_with_claude(agent: ClaudeAgent, course: Course, intake: str, decisio
         f"Course {course.code} {course.name}, intake {intake}.",
         "<schedule>", json.dumps(ws.syllabus()), "</schedule>",
         "<aggregates>", json.dumps(ws.aggregates()), "</aggregates>",
+        insights_for_prompt(insights),
     ]
     if reviewer_comments:
         parts.append("This is a revision. Reviewers asked for changes:")

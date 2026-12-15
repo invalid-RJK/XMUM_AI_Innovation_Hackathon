@@ -16,6 +16,7 @@ from app.models import Course, Inquiry, InquiryStatus, ProposalStatus, ScheduleP
 from app.schemas.api_inputs import CourseUpsertIn
 from app.services.ingest.document_text_extractor import UnsupportedDocumentError, extract_document
 from app.services.ingest.llm_syllabus_extractor import extract_syllabus
+from app.services.ingest.syllabus_structure_parser import assessment_dates
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
 from app.services.proposal.assessment_plan import default_class_minutes
@@ -79,6 +80,7 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
         "semesterLine": parsed.semester_line,
         "finalExamLabel": parsed.final_exam_label,
         "warnings": parsed.warnings,
+        "dates": assessment_dates(document) | ({"Final exam": parsed.final_exam_label} if parsed.final_exam_label else {}),
         "course": {
             "code": parsed.code,
             "name": parsed.name,

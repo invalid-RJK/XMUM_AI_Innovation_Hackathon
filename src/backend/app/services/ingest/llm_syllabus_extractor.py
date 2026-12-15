@@ -28,6 +28,8 @@ Rules:
   (e.g. "Assignment 2 + Lab 4"). Keep exams held in a teaching week (quizzes, midterms) as due items in that week.
 - A row that only holds the final exam (no topic of its own and no homework, usually in the exam period after
   the last teaching week) is NOT a teaching week: leave it out of weeks and put its date or label in final_exam.
+- A proposed syllabus may list items as "Quiz: Quiz 1 (7 Oct 2026)": the item is "Quiz 1", without the type and the
+  date. Its separate assessment schedule repeats the same items; its rows are not weeks.
 - hours: the estimated student workload for that week in hours, only if the document states it; otherwise null.
 - classes_per_week / class_minutes: how many class meetings a week and how long each is in minutes, only if the
   document states it (e.g. "two 90-minute lectures a week" -> 2 and 90); otherwise null.

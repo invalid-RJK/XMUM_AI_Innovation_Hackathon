@@ -1,22 +1,29 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { BookOpenText, ClipboardList, GraduationCap, LogOut, MessageSquareText } from "lucide-react";
+import { BookOpenText, ClipboardList, FileCheck2, GraduationCap, Inbox, LogOut, MessageSquareText } from "lucide-react";
 import { isLecturer, ROLE_LABELS, signOut, useSession } from "../../state/sessionStore";
 
+const SHARED_PLANS = { to: "/shared-plans", label: "Shared Plans", icon: Inbox, match: (p: string) => p.startsWith("/shared-plans") };
 const STAFF_NAV = [
   { to: "/", label: "Course Inquiries", icon: ClipboardList, match: (p: string) => p === "/" || p.startsWith("/syllabus") },
-  { to: "/courses", label: "Course Syllabi", icon: BookOpenText, match: (p: string) => p.startsWith("/courses") },
+  { to: "/assessments", label: "Course Assessments", icon: BookOpenText, match: (p: string) => p.startsWith("/assessments") },
+  SHARED_PLANS,
 ];
 /** Lecturers only answer open surveys and review proposals at their stage: no inquiry pages. */
 const LECTURER_NAV = [
-  { to: "/", label: "My Surveys", icon: MessageSquareText, match: (p: string) => p === "/" || p.startsWith("/syllabus") },
+  { to: "/", label: "My Surveys", icon: MessageSquareText, match: (p: string) => p === "/" },
+  { to: "/reviews", label: "Plan Review", icon: FileCheck2, match: (p: string) => p.startsWith("/reviews") },
+  SHARED_PLANS,
 ];
 
 function breadcrumb(pathname: string, lecturer: boolean): { label: string; to?: string }[] {
   const home = lecturer ? "My Surveys" : "Course Inquiries";
+  if (pathname.startsWith("/shared-plans")) return [{ label: "Shared Plans" }];
+  if (pathname.startsWith("/reviews")) return [{ label: home, to: "/" }, { label: "Plan Review" }];
   if (pathname.startsWith("/syllabus")) return [{ label: home, to: "/" }, { label: "Proposed Syllabus" }];
   if (lecturer) return [{ label: home }];
-  if (pathname === "/courses/upload") return [{ label: "Course Syllabi", to: "/courses" }, { label: "Upload Syllabus" }];
-  if (pathname.startsWith("/courses")) return [{ label: "Course Syllabi" }];
+  if (pathname === "/assessments/upload") return [{ label: "Course Assessments", to: "/assessments" }, { label: "Upload Proposed Syllabus" }];
+  if (pathname.startsWith("/assessments/")) return [{ label: "Course Assessments", to: "/assessments" }, { label: pathname.split("/")[2] }];
+  if (pathname === "/assessments") return [{ label: "Course Assessments" }];
   return [{ label: "Course Inquiries" }];
 }
 

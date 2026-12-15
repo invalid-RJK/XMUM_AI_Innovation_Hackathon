@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Lock, LogIn, ShieldCheck } from "lucide-react";
 import type { PublicSurvey } from "../types/domain";
+import { SURVEY_PARTS } from "../components/survey/surveyParts";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
 import { isLecturer, useSession } from "../state/sessionStore";
@@ -57,6 +58,7 @@ export default function PublicSurveyPage() {
     }
   };
 
+  const parts = SURVEY_PARTS.filter((p) => survey?.questions.some((q) => q.part === p.part));
   const groupLabel = survey?.group === "lecturer" ? "Lecturer" : "Student";
 
   return (
@@ -81,7 +83,7 @@ export default function PublicSurveyPage() {
           <PageHero
             eyebrow={`${groupLabel.toUpperCase()} WORKLOAD SURVEY`}
             title={`${survey.courseCode} · ${survey.courseName}`}
-            subtitle={`Intake ${survey.intake}. Tell us how heavy each week is so the course team can rebalance deadlines.`}
+            subtitle={`Intake ${survey.intake}. Part 1 is about the timetable and your time, part 2 about how hard the course is. The course team uses both to improve the semester plan.`}
             stats={survey.deadline ? [{ value: fmtDateTime(survey.deadline), label: "CLOSES" }] : undefined}
           />
         )}
@@ -104,16 +106,32 @@ export default function PublicSurveyPage() {
         ) : (
           survey && (
             <>
-              {survey.questions.map((q, i) => (
-                <div key={q.key} id={`q-${q.key}`}>
-                  <SurveyQuestionField
-                    question={q}
-                    index={i}
-                    value={answers[q.key]}
-                    invalid={missing.includes(q.key)}
-                    onChange={(v) => setAnswers((a) => ({ ...a, [q.key]: v }))}
-                  />
-                </div>
+              {parts.map((p, n) => (
+                <section key={p.part} className="space-y-6">
+                  {parts.length > 1 && (
+                    <div className="border-b border-slate-200 pb-4 pt-4">
+                      <p className="label-caps">
+                        PART {n + 1} OF {parts.length}
+                      </p>
+                      <h2 className="mt-1 text-2xl font-bold">{p.title}</h2>
+                      <p className="mt-1 text-sm text-slate-500">{p.text}</p>
+                    </div>
+                  )}
+                  {survey.questions.map(
+                    (q, i) =>
+                      q.part === p.part && (
+                        <div key={q.key} id={`q-${q.key}`}>
+                          <SurveyQuestionField
+                            question={q}
+                            index={i}
+                            value={answers[q.key]}
+                            invalid={missing.includes(q.key)}
+                            onChange={(v) => setAnswers((a) => ({ ...a, [q.key]: v }))}
+                          />
+                        </div>
+                      ),
+                  )}
+                </section>
               ))}
               {submitError && <p className="card border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">{submitError}</p>}
               <div className="flex justify-end pb-12">

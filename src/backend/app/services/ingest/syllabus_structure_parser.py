@@ -17,6 +17,7 @@ SECTION_PATTERNS: dict[str, re.Pattern[str]] = {
     "purpose": re.compile(r"^(purpose|course description|description|overview|about)\b", re.I),
     "objectives": re.compile(r"^(specific objectives|objectives|learning outcomes|outcomes)\b", re.I),
     "texts": re.compile(r"^(text|texts|textbooks?|required reading|reading list|references|books)\b", re.I),
+    "assessments": re.compile(r"^assessment schedule\b", re.I),  # end of the weekly schedule in exported syllabi
     "schedule": re.compile(r"^(schedule|schedule of topics|weekly schedule|course schedule|topics|calendar)\b", re.I),
 }
 COURSE_CODE = re.compile(r"\b([A-Z]{2,4}\s?\d{3,4}[A-Z]?)\b")
@@ -30,6 +31,12 @@ WEEK_LINE = re.compile(
     r"^(week\s*\d{1,2}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}|\[date\])\b[\s:.–-]*(.*)$",
     re.I,
 )
+# A syllabus exported by this portal (services/export/syllabus_content.py): "Quiz: Quiz 1 (7 Oct 2026)" in the week
+# rows, and a second table whose rows start with "Quiz 1 (Quiz, week 5)".
+_KINDS = r"(?:Quiz|Midterm|Assignment|Final project|Other)"
+EXPORTED_ITEM = re.compile(rf"^{_KINDS}: (.+) \((\d{{1,2}} [A-Z][a-z]{{2}} \d{{4}})\)$", re.M)
+EXPORTED_PREFIX = re.compile(rf"^{_KINDS}: ")
+EXPORTED_DETAIL = re.compile(rf"\({_KINDS}, week \d+\)", re.I)
 FINAL_EXAM = re.compile(r"\bfinal\s+exam", re.I)
 _NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "once": 1, "twice": 2}
 CLASSES_PER_WEEK = re.compile(
@@ -96,6 +103,12 @@ def parse_syllabus(doc: ExtractedDocument, filename: str = "") -> ParsedSyllabus
     return result
 
 
+def assessment_dates(doc: ExtractedDocument) -> dict[str, str]:
+    """{item name: date} from a syllabus exported by this portal; empty for other documents."""
+    return {m.group(1): m.group(2) for m in EXPORTED_ITEM.finditer("\n".join(
+        [*doc.paragraphs, *(cell for table in doc.tables for row in table for cell in row)]))}
+
+
 def parse_class_timing(text: str) -> tuple[int | None, int | None]:
     """("2 lectures per week", "90 minutes each") -> (2, 90). None where the text says nothing usable."""
     classes = minutes = None
@@ -139,7 +152,7 @@ def _parse_header(lines: list[str], filename: str, out: ParsedSyllabus) -> None:
             break
         header.append(line)
     for line in header + [filename]:
-        if m := COURSE_CODE.search(line or ""):
+        if m := COURSE_CODE.search((line or "").replace("_", " ")):
             out.code = m.group(1).replace(" ", "")
             break
     for line in header:
@@ -158,6 +171,8 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {}
     current: str | None = None
     for line in lines:
+        if current == "assessments":
+            break  # only details of items already listed in the weeks; its "Topics:" lines are not a new section
         name = _section_of(line)
         if name:
             current = name
@@ -173,15 +188,28 @@ def _split_sections(lines: list[str]) -> dict[str, list[str]]:
 
 
 def _pick_schedule_table(tables: list[list[list[str]]]) -> list[list[str]] | None:
-    candidates = [t for t in tables if len(t) >= 3 and max(len(r) for r in t) >= 2]
+    candidates = [t for t in tables if len(t) >= 3 and max(len(r) for r in t) >= 2
+                  and not any(EXPORTED_DETAIL.search(cell) for r in t for cell in r)]
     return max(candidates, key=len) if candidates else None
 
 
 def _split_cell(lines: list[str]) -> tuple[str, str, str]:
     topic, homework, due = "", "", ""
+    exported: list[str] = []
+    if any(EXPORTED_PREFIX.match(_clean(x)) for x in lines):  # these weeks hold a topic and items only: rejoin wrapped lines
+        joined: list[str] = []
+        for x in lines:
+            if joined and not EXPORTED_PREFIX.match(_clean(x)):
+                joined[-1] += f" {_clean(x)}"
+            else:
+                joined.append(_clean(x))
+        lines = joined
     for raw in lines:
         line = _clean(raw)
         if not line:
+            continue
+        if m := EXPORTED_ITEM.match(line):
+            exported.append(m.group(1))
             continue
         if HOMEWORK_PREFIX.match(line):
             homework = HOMEWORK_PREFIX.sub("", line) or line
@@ -193,7 +221,7 @@ def _split_cell(lines: list[str]) -> tuple[str, str, str]:
             due = line
         elif not homework:
             homework = line
-    return topic, homework, due
+    return topic, homework, " + ".join(exported) or due
 
 
 def _parse_schedule_table(table: list[list[str]], out: ParsedSyllabus) -> None:

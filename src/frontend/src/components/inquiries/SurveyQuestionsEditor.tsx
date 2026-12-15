@@ -1,11 +1,19 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Plus, RefreshCw, Save, Sparkles, Trash2 } from "lucide-react";
-import type { Group, Inquiry, SurveyQuestion } from "../../types/domain";
+import type { Group, Inquiry, SurveyPart, SurveyQuestion } from "../../types/domain";
 import { api } from "../../api/apiClient";
 import { fmtDateTime } from "../../utils/dateFormat";
+import { SURVEY_PARTS } from "../survey/surveyParts";
 
-/** Questions the workload trigger reads: wording may change, but they can't be removed. */
-const CORE_KEYS = ["week_load", "overall_load", "comment"];
+/** Questions the analysis reads: wording may change, but they can't be removed. */
+const CORE_LABELS: Record<string, string> = {
+  week_load: "Used by the workload trigger",
+  overall_load: "Used by the workload trigger",
+  topic_difficulty: "Used for the topic plan",
+  course_difficulty: "Used for the topic plan",
+  comment: "Used for the comment themes",
+};
+const MAX_QUESTIONS = 18;
 const SOURCE_LABELS: Record<string, string> = {
   llm: "Drafted by the AI agent",
   "rule-based": "Standard question set",
@@ -59,10 +67,11 @@ export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: 
 
   const update = (i: number, patch: Partial<SurveyQuestion>) => setDraft(questions.map((q, j) => (j === i ? { ...q, ...patch } : q)));
   const remove = (i: number) => setDraft(questions.filter((_, j) => j !== i));
-  const add = () => {
-    const at = Math.max(0, questions.length - 1); // before the closing comment question
+  const add = (part: SurveyPart) => {
+    const last = questions.reduce((at, q, i) => (q.part === part && q.key !== "comment" ? i : at), -1);
+    const at = last + 1; // at the end of the part, before the closing comment question
     const key = `extra_${Date.now().toString(36).slice(-4)}`;
-    const q: SurveyQuestion = { key, kind: "likert", prompt: "", required: true, options: {} };
+    const q: SurveyQuestion = { key, part, kind: "likert", prompt: "", required: true, options: {} };
     setDraft([...questions.slice(0, at), q, ...questions.slice(at)]);
   };
 
@@ -102,53 +111,62 @@ export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: 
       {!sets ? (
         <p className="mt-4 text-sm text-slate-500">Loading questions...</p>
       ) : (
-        <ol className="mt-4 space-y-3">
-          {questions.map((q, i) => {
-            const core = CORE_KEYS.includes(q.key);
-            return (
-              <li key={q.key} className="rounded-xl border border-slate-200 p-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-slate-700">Q{i + 1}</span>
-                  {editable && !core ? (
-                    <select value={q.kind} onChange={(e) => update(i, { kind: e.target.value as SurveyQuestion["kind"], options: e.target.value === "number" ? { min: 0, max: 40 } : {} })} className="field !w-auto !py-1 text-xs">
-                      <option value="likert">5-point scale</option>
-                      <option value="number">Number</option>
-                      <option value="text">Free text</option>
-                    </select>
-                  ) : (
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5">{KIND_LABELS[q.kind]}</span>
-                  )}
-                  {core && <span className="rounded-full bg-navy-900/5 px-2 py-0.5 text-navy-900">Used by the workload trigger</span>}
-                  {editable && q.kind === "number" && !core && (
-                    <span className="flex items-center gap-1">
-                      min <input type="number" value={q.options.min ?? 0} onChange={(e) => update(i, { options: { ...q.options, min: Number(e.target.value) } })} className="field !w-16 !py-1 text-xs" />
-                      max <input type="number" value={q.options.max ?? 40} onChange={(e) => update(i, { options: { ...q.options, max: Number(e.target.value) } })} className="field !w-16 !py-1 text-xs" />
-                    </span>
-                  )}
-                  {editable && !core && (
-                    <button onClick={() => remove(i)} className="ml-auto text-rose-600 hover:underline" title="Remove question">
-                      <Trash2 className="size-4" />
-                    </button>
-                  )}
-                </div>
-                {editable ? (
-                  <textarea value={q.prompt} onChange={(e) => update(i, { prompt: e.target.value })} rows={2} maxLength={300} className="field mt-2 text-sm" placeholder="Question wording" />
-                ) : (
-                  <p className="mt-2 text-sm">{q.prompt}</p>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+        SURVEY_PARTS.map((p, n) => (
+          <div key={p.part} className="mt-6">
+            <p className="label-caps">PART {n + 1}</p>
+            <h3 className="mt-0.5 font-semibold">{p.title}</h3>
+            <ol className="mt-3 space-y-3">
+              {questions.map((q, i) => {
+                if (q.part !== p.part) return null;
+                const core = q.key in CORE_LABELS;
+                return (
+                  <li key={q.key} className="rounded-xl border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <span className="font-semibold text-slate-700">Q{i + 1}</span>
+                      {editable && !core ? (
+                        <select value={q.kind} onChange={(e) => update(i, { kind: e.target.value as SurveyQuestion["kind"], options: e.target.value === "number" ? { min: 0, max: 40 } : {} })} className="field !w-auto !py-1 text-xs">
+                          <option value="likert">5-point scale</option>
+                          <option value="number">Number</option>
+                          <option value="text">Free text</option>
+                        </select>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5">{KIND_LABELS[q.kind]}</span>
+                      )}
+                      {core && <span className="rounded-full bg-navy-900/5 px-2 py-0.5 text-navy-900">{CORE_LABELS[q.key]}</span>}
+                      {editable && q.kind === "number" && !core && (
+                        <span className="flex items-center gap-1">
+                          min <input type="number" value={q.options.min ?? 0} onChange={(e) => update(i, { options: { ...q.options, min: Number(e.target.value) } })} className="field !w-16 !py-1 text-xs" />
+                          max <input type="number" value={q.options.max ?? 40} onChange={(e) => update(i, { options: { ...q.options, max: Number(e.target.value) } })} className="field !w-16 !py-1 text-xs" />
+                        </span>
+                      )}
+                      {editable && !core && (
+                        <button onClick={() => remove(i)} className="ml-auto text-rose-600 hover:underline" title="Remove question">
+                          <Trash2 className="size-4" />
+                        </button>
+                      )}
+                    </div>
+                    {editable ? (
+                      <textarea value={q.prompt} onChange={(e) => update(i, { prompt: e.target.value })} rows={2} maxLength={300} className="field mt-2 text-sm" placeholder="Question wording" />
+                    ) : (
+                      <p className="mt-2 text-sm">{q.prompt}</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            {editable && (
+              <button onClick={() => add(p.part)} disabled={busy || questions.length >= MAX_QUESTIONS} className="btn-ghost mt-3">
+                <Plus className="size-4" /> Add question to part {n + 1}
+              </button>
+            )}
+          </div>
+        ))
       )}
 
       {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
 
       {editable && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button onClick={add} disabled={busy || questions.length >= 15} className="btn-ghost">
-            <Plus className="size-4" /> Add question
-          </button>
           {dirty ? (
             <>
               <button onClick={() => run(() => api.put<Inquiry>(`/api/inquiries/${inquiry.id}/questions`, { group, questions }))} disabled={busy} className="btn-primary">

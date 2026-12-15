@@ -68,7 +68,7 @@ export default function NewInquiryDialog({ courses, existing, onClose, onCreated
             </div>
             <p className="mt-1 text-xs text-slate-500">
               One inquiry is created for each selected course. Missing a course?{" "}
-              <Link to="/courses/upload" className="inline-flex items-center gap-1 font-medium text-navy-700 hover:underline">
+              <Link to="/assessments/upload" className="inline-flex items-center gap-1 font-medium text-navy-700 hover:underline">
                 <Upload className="size-3" /> Upload its syllabus
               </Link>
             </p>
