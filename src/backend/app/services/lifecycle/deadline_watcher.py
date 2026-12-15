@@ -12,11 +12,16 @@ from app.services.lifecycle.inquiry_lifecycle import close_expired_inquiries
 log = logging.getLogger("momosaai.deadline_watcher")
 
 
+def _close_expired() -> list[str]:
+    with Session(engine) as session:
+        return close_expired_inquiries(session)
+
+
 async def run_deadline_watcher() -> None:
     while True:
         try:
-            with Session(engine) as session:
-                closed = close_expired_inquiries(session)
+            # In a thread: closing can wait minutes for Claude, and on the event loop that froze every request.
+            closed = await asyncio.to_thread(_close_expired)
             if closed:
                 log.info("Closed inquiries at deadline: %s", ", ".join(closed))
         except Exception:  # keep the watcher alive

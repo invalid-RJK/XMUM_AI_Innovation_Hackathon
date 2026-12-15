@@ -76,6 +76,9 @@ class Settings:
     llm_request_timeout: float = float(os.environ.get("LA_LLM_TIMEOUT_SECONDS", "90"))
     llm_budget_seconds: float = float(os.environ.get("LA_LLM_BUDGET_SECONDS", "200"))
 
+    # Reading an upload: someone is waiting on the page, and the rule-based parser is ready to take over.
+    llm_ingest_seconds: float = float(os.environ.get("LA_LLM_INGEST_SECONDS", "60"))
+
     @property
     def database_url(self) -> str:
         if self.database_url_env:

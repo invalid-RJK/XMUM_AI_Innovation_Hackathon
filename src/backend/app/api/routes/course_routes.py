@@ -11,6 +11,7 @@ from sqlmodel import Session, select
 from app.api.dependencies import CourseEditors, InquiryViewers
 from app.api.serializers import course_json
 from app.core.audit import record_audit
+from app.core.config import settings
 from app.core.database import get_session
 from app.core.time_utils import now_iso
 from app.models import Course, Inquiry, InquiryStatus, ProposalStatus, ScheduleProposal, StaffUser
@@ -67,7 +68,7 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
         log.warning("Unreadable upload: %s", e)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             "Could not read this document. It may be damaged or password-protected; save a new copy and try again.") from e
-    with llm_session(session, "upload", upload_id):
+    with llm_session(session, "upload", upload_id, settings.llm_ingest_seconds):
         parsed, method = extract_syllabus(document, filename, get_agent_llm())
     session.commit()  # LLM audit records
 
@@ -83,7 +84,7 @@ def parse_uploaded_syllabus(file: UploadFile, session: Session = Depends(get_ses
         "method": method,
         "semesterLine": parsed.semester_line,
         "finalExamLabel": parsed.final_exam_label,
-        "warnings": parsed.warnings,
+        "warnings": document.warnings + parsed.warnings,
         "dates": assessment_dates(document) | ({"Final exam": parsed.final_exam_label} if parsed.final_exam_label else {}),
         "course": {
             "code": parsed.code,

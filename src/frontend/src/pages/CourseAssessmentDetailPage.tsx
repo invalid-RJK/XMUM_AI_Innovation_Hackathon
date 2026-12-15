@@ -4,6 +4,7 @@ import { ArrowLeft, Check, Download, Pencil, Plus, RotateCcw, Send, Sparkles, Tr
 import type { AssessmentPlan, CourseAssessment, CourseAssessmentKind, CourseAssessments } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
+import { useElapsedSeconds } from "../hooks/useElapsedSeconds";
 import { useUnsavedWarning } from "../hooks/useUnsavedWarning";
 import { canManageInquiries, ROLE_LABELS, useSession } from "../state/sessionStore";
 import { fmtDateTime } from "../utils/dateFormat";
@@ -22,6 +23,7 @@ export default function CourseAssessmentDetailPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState("");
+  const waited = useElapsedSeconds(busy !== "");
   useUnsavedWarning(draft !== null);
   const [error, setError] = useState("");
 
@@ -82,7 +84,7 @@ export default function CourseAssessmentDetailPage() {
                 <Upload className="size-4" /> Upload proposed syllabus
               </Link>
               <button onClick={create} disabled={!!busy} className="btn-ghost">
-                <Sparkles className="size-4" /> {busy ? "Drafting, this can take a few minutes..." : "Draft from the portal's syllabus"}
+                <Sparkles className="size-4" /> {busy ? `Drafting, usually about a minute... ${waited} s` : "Draft from the portal's syllabus"}
               </button>
             </div>
           )}
@@ -157,7 +159,7 @@ export default function CourseAssessmentDetailPage() {
                 <Pencil className="size-4" /> Edit
               </button>
               <button onClick={create} disabled={!!busy} className="btn-ghost">
-                <Sparkles className="size-4" /> {busy === "draft" ? "Drafting, this can take a few minutes..." : "Draft all again"}
+                <Sparkles className="size-4" /> {busy === "draft" ? `Drafting, usually about a minute... ${waited} s` : "Draft all again"}
               </button>
             </>
           )}
@@ -221,7 +223,7 @@ export default function CourseAssessmentDetailPage() {
         );
       })}
 
-      {busy === "redraft" && <p className="text-sm text-slate-500">The AI agent is redrafting the assessment...</p>}
+      {busy === "redraft" && <p className="text-sm text-slate-500">The AI agent is redrafting the assessment... {waited} s</p>}
 
       {plan.reviews.length > 0 && (
         <section className="card p-6">
