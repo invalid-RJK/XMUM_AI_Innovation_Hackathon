@@ -4,6 +4,28 @@ Collects anonymous workload feedback from lecturers, detects overloaded weeks, a
 
 **Live:** https://momosaai.vercel.app
 
+## Summary
+Lecturers answer short anonymous surveys about a course's workload and difficulty. Code (not the AI) finds the overloaded weeks, then the agent drafts a revised syllabus: moved deadlines, a topic plan and assessment details. The proposal goes through lecturer, head of department and registrar approval. The agent only proposes; people decide.
+
+## Tech stack
+- **Backend:** Python, FastAPI, SQLModel (SQLite locally, Neon Postgres when deployed), python-docx / pdfplumber / fpdf2 for documents
+- **Frontend:** React 19, TypeScript, Vite, React Router
+- **AI:** Anthropic Claude (Sonnet for drafting, Haiku for comment clustering) with a rule-based fallback for every step
+- **Hosting:** Vercel (functions + static frontend), Neon Postgres, private Vercel Blob storage
+
+## Architecture
+```
+React SPA (src/frontend)  --/api-->  FastAPI (src/backend/app)
+                                       api/       routes, auth, serializers
+                                       services/  ingest -> survey -> collection -> trigger (deterministic)
+                                                  -> lifecycle (close flow) -> analysis -> proposal
+                                                  assessments, workflow (approvals), export, storage
+                                       services/llm/  Claude client, prompt guard, per-step agents
+                                       models/    SQLModel tables     core/  config, database
+                                     SQLite / Neon Postgres, Vercel Blob
+```
+Flow: admin uploads a syllabus (Claude or rule-based parser) -> survey questions are drafted and approved -> lecturers answer anonymously -> on close, code detects overload -> Claude analyses comments and proposes moves, topic plan and assessments, with every move validated by code -> approval by lecturer, head and registrar -> export (DOCX/PDF). All Claude requests are logged and its output is sanitised.
+
 ## Run locally
 ```
 cd src/backend && python3 -m venv .venv && ./.venv/bin/pip install -r requirements-dev.txt
