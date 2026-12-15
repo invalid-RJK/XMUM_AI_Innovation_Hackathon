@@ -1,5 +1,5 @@
-"""Inquiry management. Admins set up and run inquiries; heads of department and registrars can view them.
-Lecturers and students never see this API (see public_survey_routes)."""
+"""Inquiry management: workload surveys of a course's lecturers. Admins set up and run inquiries; heads of department and registrars can view them.
+Lecturers never see this API (see public_survey_routes)."""
 
 import random
 
@@ -34,6 +34,7 @@ from app.services.lifecycle.inquiry_lifecycle import (
     evaluate_inquiry,
     regenerate_questions,
     set_deadline,
+    survey_questions,
 )
 from app.services.llm.claude_agent import llm_session
 from app.services.llm.llm_provider import get_agent_llm
@@ -66,7 +67,7 @@ def create_inquiries(body: InquiryCreateIn, session: Session = Depends(get_sessi
     for code in codes:
         course = session.get(Course, code)
         with llm_session(session, "course", code):  # Claude drafts the questions; an admin approves them
-            created.append(create_inquiry(session, course, body.intake, list(body.audiences), user.email, agent))
+            created.append(create_inquiry(session, course, body.intake, user.email, agent))
         session.commit()  # one course at a time: the next draft must not hold this one's write lock
     return [inquiry_json(session, i) for i in created]
 
@@ -89,10 +90,10 @@ def update_deadline(inquiry_id: str, body: DeadlineIn, session: Session = Depend
 
 @router.put("/{inquiry_id}/questions")
 def update_questions(inquiry_id: str, body: QuestionsIn, session: Session = Depends(get_session), user: StaffUser = InquiryManagers):
-    """Replace one group's questions (admin edit). Resets the approval."""
+    """Replace the survey questions (admin edit). Resets the approval."""
     inquiry = _get(session, inquiry_id)
     try:
-        edit_questions(session, inquiry, RespondentGroup(body.group), body.questions, user.email)
+        edit_questions(session, inquiry, body.questions, user.email)
     except (LifecycleError, QuestionSetError) as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     session.commit()
@@ -149,7 +150,7 @@ def delete_inquiry(inquiry_id: str, session: Session = Depends(get_session), use
 
 @router.get("/{inquiry_id}/results")
 def results(inquiry_id: str, session: Session = Depends(get_session), _: StaffUser = InquiryViewers):
-    """Live aggregates + trigger preview. Groups under the response minimum are suppressed."""
+    """Live aggregates of the lecturers' answers + trigger preview. Suppressed under the response minimum."""
     inquiry = _get(session, inquiry_id)
     course = session.get(Course, inquiry.course_code)
     decisions, answers = evaluate_inquiry(session, inquiry, course)
@@ -159,13 +160,8 @@ def results(inquiry_id: str, session: Session = Depends(get_session), _: StaffUs
 
 @router.get("/{inquiry_id}/questions")
 def questions(inquiry_id: str, session: Session = Depends(get_session), _: StaffUser = InquiryViewers):
-    rows = session.exec(
-        select(SurveyQuestion).where(SurveyQuestion.inquiry_id == inquiry_id).order_by(SurveyQuestion.group, SurveyQuestion.position)
-    ).all()
-    out: dict[str, list] = {"student": [], "lecturer": []}
-    for q in rows:
-        out[q.group.value].append({"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required})
-    return out
+    return [{"key": q.key, "part": q.part, "kind": q.kind, "prompt": q.prompt, "options": q.options, "required": q.required}
+            for q in survey_questions(session, inquiry_id)]
 
 
 @router.post("/{inquiry_id}/simulate-responses")
@@ -177,13 +173,11 @@ def simulate_responses(inquiry_id: str, body: SimulateIn, session: Session = Dep
     inquiry = _get(session, inquiry_id)
     if inquiry.status != InquiryStatus.ONGOING:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only ongoing inquiries accept responses.")
-    if body.group not in inquiry.audiences:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"This inquiry does not survey {body.group}s.")
     course = session.get(Course, inquiry.course_code)
-    asked = questions(inquiry_id, session)[body.group]
-    for answers in simulate_answers(course, body.group, body.count, random.Random(), asked):
-        session.add(SurveyResponse(inquiry_id=inquiry.id, group=RespondentGroup(body.group), answers=answers, submitted_at=now_iso()))
+    asked = questions(inquiry_id, session)
+    for answers in simulate_answers(course, body.count, random.Random(), asked):
+        session.add(SurveyResponse(inquiry_id=inquiry.id, group=RespondentGroup.LECTURER, answers=answers, submitted_at=now_iso()))
     record_audit(session, entity="inquiry", entity_id=inquiry.id, action="simulated_responses", actor=user.email,
-                 detail={"group": body.group, "count": body.count})
+                 detail={"count": body.count})
     session.commit()
     return inquiry_json(session, inquiry)

@@ -2,23 +2,19 @@ import { ArrowRight, BookOpen, CalendarRange, Hash, Users } from "lucide-react";
 import type { Inquiry } from "../../types/domain";
 import { dateParts, timeLeft } from "../../utils/dateFormat";
 import InquiryStatusBadge, { STATUS_STYLES } from "../common/InquiryStatusBadge";
-import { PROPOSAL_STATUS_LABELS } from "../proposals/proposalStatus";
 
 interface Props {
   inquiry: Inquiry;
   now: number;
   onOpenDetails: () => void;
-  onOpenSyllabus: () => void;
 }
 
-/** One row of the inquiry dashboard (event card in inquiry-dashboard-template.png). */
-export default function InquiryListCard({ inquiry, now, onOpenDetails, onOpenSyllabus }: Props) {
+/** One open (planned or ongoing) inquiry on the dashboard (event card in inquiry-dashboard-template.png). */
+export default function InquiryListCard({ inquiry, now, onOpenDetails }: Props) {
   const start = dateParts(inquiry.launchedAt ?? inquiry.createdAt);
   const end = inquiry.deadline ? dateParts(inquiry.deadline) : null;
   const left = inquiry.deadline ? timeLeft(inquiry.deadline, now) : null;
   const daysLeft = inquiry.deadline ? (new Date(inquiry.deadline).getTime() - now) / 86_400_000 : 0;
-  const audience = inquiry.audiences.map((g) => (g === "student" ? "Students" : "Lecturers")).join(" + ");
-  const submitted = inquiry.responses.student + inquiry.responses.lecturer;
 
   return (
     <article className="card relative flex overflow-hidden transition hover:shadow-md">
@@ -42,11 +38,6 @@ export default function InquiryListCard({ inquiry, now, onOpenDetails, onOpenSyl
               <span className={`size-1.5 rounded-full ${daysLeft < 7 ? "bg-orange-500" : "bg-slate-400"}`} /> {left} left
             </span>
           )}
-          {inquiry.proposalStatus && (
-            <span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-              {PROPOSAL_STATUS_LABELS[inquiry.proposalStatus]}
-            </span>
-          )}
         </div>
         <h3 className="mt-2 truncate text-xl font-semibold">
           {inquiry.courseCode} · {inquiry.courseName}
@@ -55,26 +46,20 @@ export default function InquiryListCard({ inquiry, now, onOpenDetails, onOpenSyl
           <Meta icon={<Hash className="size-4" />} label="Code">
             <code className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs">{inquiry.courseCode}</code>
           </Meta>
-          <Meta icon={<Users className="size-4" />} label="Audience">{audience}</Meta>
+          <Meta icon={<Users className="size-4" />} label="Invited">{inquiry.invited} lecturer{inquiry.invited === 1 ? "" : "s"}</Meta>
           <Meta icon={<CalendarRange className="size-4" />} label="Intake">{inquiry.intake}</Meta>
-          <Meta icon={<BookOpen className="size-4" />} label="Submitted">{inquiry.status === "planned" ? "—" : submitted}</Meta>
+          <Meta icon={<BookOpen className="size-4" />} label="Submitted">{inquiry.status === "planned" ? "—" : inquiry.responses}</Meta>
         </dl>
       </div>
 
       <div className="flex w-64 shrink-0 flex-col items-end justify-between border-l border-slate-200 bg-slate-50/50 px-6 py-5">
         <div className="text-right">
-          <p className="label-caps">{inquiry.status === "ongoing" ? "ENDS IN" : inquiry.status === "planned" ? "STARTS" : "INQUIRY ENDED"}</p>
-          <p className="text-2xl font-bold">{inquiry.status === "ongoing" ? left : inquiry.status === "planned" ? "Not set" : "Closed"}</p>
+          <p className="label-caps">{inquiry.status === "ongoing" ? "ENDS IN" : "STARTS"}</p>
+          <p className="text-2xl font-bold">{inquiry.status === "ongoing" ? left : "Not set"}</p>
         </div>
-        {inquiry.status === "closed" ? (
-          <button onClick={onOpenSyllabus} className="btn-primary">
-            View Syllabus <ArrowRight className="size-4" />
-          </button>
-        ) : (
-          <button onClick={onOpenDetails} className="btn-primary">
-            {inquiry.status === "planned" ? "Set Up Deadline" : "Open Details"} <ArrowRight className="size-4" />
-          </button>
-        )}
+        <button onClick={onOpenDetails} className="btn-primary">
+          {inquiry.status === "planned" ? "Set Up Deadline" : "Open Details"} <ArrowRight className="size-4" />
+        </button>
       </div>
     </article>
   );

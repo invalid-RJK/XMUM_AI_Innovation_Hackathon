@@ -42,34 +42,32 @@ def seed_demo_data(session: Session, passwords: dict[str, str] | None = None) ->
     session.flush()
 
     admin = "admin@uni.edu"
-    both = ["student", "lecturer"]
 
-    def add_responses(inquiry_id: str, course: Course, students: int, lecturers: int) -> None:
-        for group, n in (("student", students), ("lecturer", lecturers)):
-            for answers in simulate_answers(course, group, n, rng):
-                session.add(SurveyResponse(inquiry_id=inquiry_id, group=RespondentGroup(group), answers=answers, submitted_at=now_iso()))
+    def add_responses(inquiry_id: str, course: Course, count: int) -> None:
+        for answers in simulate_answers(course, count, rng):
+            session.add(SurveyResponse(inquiry_id=inquiry_id, group=RespondentGroup.LECTURER, answers=answers, submitted_at=now_iso()))
 
     # Ongoing, closes in 6 days.
-    sof = create_inquiry(session, courses["SOF106"], "2026/09", both, admin)
+    sof = create_inquiry(session, courses["SOF106"], "2026/09", admin)
     approve_questions(session, sof, admin)
     set_deadline(session, sof, to_iso(utc_now() + timedelta(days=6)), admin)
     sof.launched_at = to_iso(utc_now() - timedelta(days=7))
-    add_responses(sof.id, courses["SOF106"], 46, 2)
+    add_responses(sof.id, courses["SOF106"], 2)
 
-    # Ongoing, closes 2 minutes after first start: shows the automatic close + redirect.
-    ait = create_inquiry(session, courses["AIT103"], "2026/09", both, admin)
+    # Ongoing, closes 2 minutes after first start: shows the automatic close.
+    ait = create_inquiry(session, courses["AIT103"], "2026/09", admin)
     approve_questions(session, ait, admin)
     set_deadline(session, ait, to_iso(utc_now() + timedelta(minutes=2)), admin)
-    add_responses(ait.id, courses["AIT103"], 98, 5)
+    add_responses(ait.id, courses["AIT103"], 5)
 
     # Planned: no deadline yet.
-    create_inquiry(session, courses["BSC123"], "2026/09", ["student"], admin)
+    create_inquiry(session, courses["BSC123"], "2026/09", admin)
 
     # Closed earlier, proposal already submitted and waiting for the head of department.
-    bsc = create_inquiry(session, courses["BSC125"], "2026/09", both, admin)
+    bsc = create_inquiry(session, courses["BSC125"], "2026/09", admin)
     approve_questions(session, bsc, admin)
     set_deadline(session, bsc, to_iso(utc_now() + timedelta(days=1)), admin)
-    add_responses(bsc.id, courses["BSC125"], 70, 4)
+    add_responses(bsc.id, courses["BSC125"], 4)
     session.flush()
     proposal = close_inquiry(session, bsc, "system:seed")
     proposal.status = ProposalStatus.DEPT_REVIEW

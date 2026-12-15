@@ -64,7 +64,6 @@ class CourseUpsertIn(CamelModel):
 class InquiryCreateIn(CamelModel):
     course_codes: list[str] = Field(min_length=1)
     intake: str = Field(pattern=r"^20\d{2}/(0[1-9]|1[0-2])$")
-    audiences: list[Literal["student", "lecturer"]] = Field(min_length=1)
 
 
 class DeadlineIn(CamelModel):
@@ -72,12 +71,10 @@ class DeadlineIn(CamelModel):
 
 
 class QuestionsIn(CamelModel):
-    group: Literal["student", "lecturer"]
     questions: list[dict[str, Any]]
 
 
 class SimulateIn(CamelModel):
-    group: Literal["student", "lecturer"]
     count: int = Field(default=10, ge=1, le=200)
 
 

@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-from app.models import RespondentGroup
 from app.seed.simulated_responses import simulate_answers
 from app.services.analysis.survey_insights import insights_for_prompt, survey_insights
 from app.services.lifecycle.inquiry_lifecycle import draft_schedule
@@ -22,7 +21,7 @@ def survey(course, hard_week: int, n: int = 12):
     config = TriggerConfig()
     decisions = [evaluate_trigger(aggregate_group(g, a, weeks, i, config), config)
                  for (g, a), i in zip(by_group.items(), (80, 4))]
-    questions = {g: build_question_set(course, RespondentGroup(g)) for g in by_group}
+    questions = {g: build_question_set(course) for g in by_group}
     return decisions, survey_insights(decisions, by_group, questions, weeks, config)
 
 
@@ -89,29 +88,29 @@ def test_claude_topics_are_checked_and_fall_back(catalog_course):
 
 def test_question_sets_from_before_the_two_parts_still_save(catalog_course):
     course = catalog_course("SOF106")
-    old = [{k: v for k, v in q.items() if k != "part"} for q in build_question_set(course, RespondentGroup.STUDENT)
+    old = [{k: v for k, v in q.items() if k != "part"} for q in build_question_set(course)
            if q["part"] == "timetable" or q["key"] == "comment"]
-    keys = [q["key"] for q in normalize_question_set(course, RespondentGroup.STUDENT, old)]
+    keys = [q["key"] for q in normalize_question_set(course, old)]
     assert "topic_difficulty" in keys and "course_difficulty" in keys and keys[-1] == "comment"
 
 
 def test_simulated_answers_follow_the_question_set(catalog_course):
     course = catalog_course("SOF106")
-    questions = build_question_set(course, RespondentGroup.STUDENT)[:2] + [
+    questions = build_question_set(course)[:2] + [
         {"key": "uml_hard", "kind": "likert", "options": {}}, {"key": "lab_hours", "kind": "number", "options": {"min": 0, "max": 9}}]
-    assert set(simulate_answers(course, "student", 1, questions=questions)[0]) == {"week_load", "overall_load", "uml_hard", "lab_hours"}
+    assert set(simulate_answers(course, 1, questions=questions)[0]) == {"week_load", "overall_load", "uml_hard", "lab_hours"}
 
 
 def test_lecturer_sends_reviewed_plan_to_participants(client):
     admin, lecturer, head, registrar = (login(client, f"{n}@uni.edu") for n in ("admin", "lecturer", "head", "registrar"))
-    inquiry = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": "2029/02", "audiences": ["student"]}).json()[0]
+    inquiry = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": "2029/02"}).json()[0]
     client.post(f"/api/inquiries/{inquiry['id']}/questions/approve", headers=admin)
     deadline = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
     client.put(f"/api/inquiries/{inquiry['id']}/deadline", headers=admin, json={"deadline": deadline})
-    client.post(f"/api/inquiries/{inquiry['id']}/simulate-responses", headers=admin, json={"group": "student", "count": 40})
+    client.post(f"/api/inquiries/{inquiry['id']}/simulate-responses", headers=admin, json={"count": 40})
     pid = client.post(f"/api/inquiries/{inquiry['id']}/close", headers=admin).json()["proposalId"]
     proposal = client.get(f"/api/proposals/by-inquiry/{inquiry['id']}", headers=admin).json()
-    assert proposal["analysis"]["survey"]["student"]["topicShares"]
+    assert proposal["analysis"]["survey"]["lecturer"]["topicShares"]
 
     url = f"/api/proposals/{pid}/send-review"
     body = {"recipients": ["head@uni.edu"], "action": "request_revision", "comment": "Keep Quiz 1 in week 5"}
@@ -136,3 +135,94 @@ def test_lecturer_sends_reviewed_plan_to_participants(client):
     assert client.get("/api/shared-plans", headers=lecturer).json()[0]["sentByMe"]
     assert client.get(f"/api/shared-plans/{plan_id}", headers=registrar).status_code == 404  # not a recipient
     assert client.get("/api/shared-plans").status_code == 401
+
+
+def test_closed_inquiries_move_to_shared_plans_by_role(client, monkeypatch):
+    from app.services.lifecycle import inquiry_lifecycle
+
+    who = {n: login(client, f"{n}@uni.edu") for n in ("admin", "lecturer", "head", "registrar")}
+    admin = who["admin"]
+    iid = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": "2032/02"}).json()[0]["id"]
+
+    def mine(name):
+        return next((p for p in client.get("/api/proposals", headers=who[name]).json() if p["inquiryId"] == iid), None)
+
+    client.post(f"/api/inquiries/{iid}/questions/approve", headers=admin)
+    client.put(f"/api/inquiries/{iid}/deadline", headers=admin,
+               json={"deadline": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()})
+    assert mine("admin") is None  # still collecting answers
+    while_drafting = {}
+    real = inquiry_lifecycle.draft_schedule
+    monkeypatch.setattr(inquiry_lifecycle, "draft_schedule",
+                        lambda *a, **k: (while_drafting.update({n: mine(n) for n in who}), real(*a, **k))[1])
+    pid = client.post(f"/api/inquiries/{iid}/close", headers=admin).json()["proposalId"]
+    assert while_drafting["admin"]["status"] is None and not while_drafting["admin"]["myTurn"]  # listed at once
+    assert while_drafting["lecturer"] is None
+
+    def turns():
+        return {n: (p["myTurn"] if (p := mine(n)) else None) for n in who}
+
+    def act(name, action):
+        assert client.post(f"/api/proposals/{pid}/actions", headers=who[name], json={"action": action}).status_code == 200
+
+    assert turns() == {"admin": True, "lecturer": None, "head": False, "registrar": False}
+    act("admin", "submit")
+    assert turns() == {"admin": False, "lecturer": True, "head": False, "registrar": False}
+    act("lecturer", "approve")
+    assert turns() == {"admin": False, "lecturer": None, "head": True, "registrar": False}
+    act("head", "approve")
+    assert turns() == {"admin": False, "lecturer": None, "head": False, "registrar": True}
+    act("registrar", "approve")
+    assert turns() == {"admin": False, "lecturer": None, "head": False, "registrar": False}
+    assert mine("registrar")["status"] == "APPROVED" and mine("registrar")["stageOwner"] is None
+    assert client.get("/api/proposals").status_code == 401
+
+
+def test_data_of_the_removed_student_survey_is_ignored(client):
+    """Databases from before the change hold student questions, answers and results; none may show up again."""
+    import json
+
+    from sqlmodel import Session
+
+    from app.core.database import engine
+    from app.models import Course, Inquiry, RespondentGroup, ScheduleProposal, SurveyQuestion, SurveyResponse
+    from app.seed.simulated_responses import simulate_answers
+
+    admin = login(client, "admin@uni.edu")
+    iid = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": "2033/02"}).json()[0]["id"]
+    with Session(engine) as session:
+        inquiry = session.get(Inquiry, iid)
+        inquiry.audiences, student_token = ["student"], inquiry.student_token
+        course = session.get(Course, "SOF106")
+        session.add(inquiry)
+        session.add(SurveyQuestion(inquiry_id=iid, group=RespondentGroup.STUDENT, position=0, key="burnout", prompt="Old?", kind="likert"))
+        for answers in simulate_answers(course, 60):
+            session.add(SurveyResponse(inquiry_id=iid, group=RespondentGroup.STUDENT, answers=answers, submitted_at="2026-01-01T00:00:00+00:00"))
+        session.commit()
+    assert "burnout" not in {q["key"] for q in client.get(f"/api/inquiries/{iid}/questions", headers=admin).json()}
+    client.post(f"/api/inquiries/{iid}/questions/approve", headers=admin)
+    r = client.put(f"/api/inquiries/{iid}/deadline", headers=admin,
+                   json={"deadline": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()})
+    assert r.json()["responses"] == 0
+    assert client.get(f"/api/public/surveys/{student_token}").status_code == 404  # old student links are dead
+    assert set(client.get(f"/api/inquiries/{iid}/results", headers=admin).json()["groups"]) == {"lecturer"}
+    pid = client.post(f"/api/inquiries/{iid}/close", headers=admin).json()["proposalId"]
+
+    def read():
+        return client.get(f"/api/proposals/by-inquiry/{iid}", headers=admin).json()
+
+    plan = read()
+    assert not plan["triggered"] and plan["changes"] == []
+    assert "student" not in json.dumps(plan["analysis"]) and plan["analysis"]["themes"] == []
+
+    group = plan["analysis"]["groups"]["lecturer"]
+    theme = {"key": "k", "label": "L", "count": 1, "weeks": [], "examples": []}
+    with Session(engine) as session:
+        stored = session.get(ScheduleProposal, pid)
+        stored.analysis = {"groups": {"student": group, "lecturer": group}, "overview": "Students say ...", "method": "llm",
+                           "survey": {"student": {}, "lecturer": {}}, "weekMentions": {"6": 3},
+                           "themes": [theme | {"groups": g} for g in (["student"], ["lecturer"], ["lecturer", "student"])]}
+        session.add(stored)
+        session.commit()
+    old = read()["analysis"]
+    assert "tudent" not in json.dumps(old) and [t["groups"] for t in old["themes"]] == [["lecturer"]]

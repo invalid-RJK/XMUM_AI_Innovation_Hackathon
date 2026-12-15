@@ -11,6 +11,10 @@ from typing import Any
 from app.services.survey.question_set_builder import OVERALL_KEY, WEEK_GRID_KEY
 
 
+# The only surveyed group. Older databases also hold answers of a student survey; no step reads them.
+EVALUATED_GROUP = "lecturer"
+
+
 @dataclass
 class TriggerConfig:
     baseline: int = 4

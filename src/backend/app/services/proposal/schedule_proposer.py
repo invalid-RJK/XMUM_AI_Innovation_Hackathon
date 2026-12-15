@@ -94,7 +94,7 @@ def propose_schedule(course: Course, intake: str, decisions: list[TriggerDecisio
     flagged = sorted({w for d in fired for w in d.flagged_weeks})
     share = {w: max(d.aggregate.week_shares.get(w, 0.0) for d in fired) for w in flagged}
     cap = math.ceil(sum(w["hours"] for w in weeks) / last * CAP_FACTOR)
-    who = " and ".join("students" if d.group == "student" else "lecturers" for d in fired)
+    who = " and ".join(f"{d.group}s" for d in fired)
 
     moves: list[dict[str, Any]] = []
     for wk in sorted(flagged, key=lambda n: -weeks[n - 1]["hours"]):

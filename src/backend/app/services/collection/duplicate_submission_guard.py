@@ -1,13 +1,9 @@
-"""Best-effort duplicate protection for anonymous survey links (CLAUDE.md step 3).
+"""Keeps surveys and the sign-in from being abused.
 
-- A signed cookie marks that this browser already submitted to a link.
-- A per-network rate limit, stored in the database so every serverless instance shares it,
-  slows down scripted ballot stuffing. Only a keyed hash of (link, IP) is stored, with a
-  timestamp, and rows are deleted after the window.
-- Lecturer surveys need a lecturer sign-in; a keyed hash of the lecturer's email per inquiry
-  stops a second answer. It is never linked to the response.
-Neither the cookie, the IP nor the email is ever stored with a response. Known limitation:
-for student links, clearing cookies / changing networks allows repeat submissions.
+- Surveys need a lecturer sign-in; a keyed hash of the lecturer's email per inquiry stops a second answer.
+  It is never linked to the response.
+- Wrong passwords are limited per account and network. Only a keyed hash of (email, IP) is stored, in the
+  database so every serverless instance shares it.
 """
 
 import time
@@ -19,23 +15,8 @@ from app.core.config import settings
 from app.core.security import sign
 from app.models import LecturerParticipation, SubmissionThrottle
 
-COOKIE_PREFIX = "la_submitted_"
-MAX_SUBMISSIONS_PER_IP = 5
-WINDOW_SECONDS = 3600
 MAX_FAILED_LOGINS = 10
 LOGIN_WINDOW_SECONDS = 900
-
-
-def cookie_name(survey_token: str) -> str:
-    return f"{COOKIE_PREFIX}{survey_token[:12]}"
-
-
-def cookie_value(survey_token: str) -> str:
-    return sign(f"submitted:{survey_token}")
-
-
-def already_submitted(survey_token: str, cookies: dict[str, str]) -> bool:
-    return cookies.get(cookie_name(survey_token)) == cookie_value(survey_token)
 
 
 def client_ip(request: Request) -> str:
@@ -46,19 +27,6 @@ def client_ip(request: Request) -> str:
             if value:
                 return value
     return request.client.host if request.client else "unknown"
-
-
-def rate_limited(session: Session, survey_token: str, ip: str) -> bool:
-    """Count this attempt; True if the network already used up its attempts in the window. Commits."""
-    now = time.time()
-    key = sign(f"throttle:{survey_token}:{ip}")
-    session.exec(delete(SubmissionThrottle).where(SubmissionThrottle.created_at < now - WINDOW_SECONDS))
-    recent = session.exec(select(func.count()).select_from(SubmissionThrottle).where(SubmissionThrottle.key_hash == key)).one()
-    limited = recent >= MAX_SUBMISSIONS_PER_IP
-    if not limited:
-        session.add(SubmissionThrottle(key_hash=key, created_at=now))
-    session.commit()
-    return limited
 
 
 def _login_key(email: str, ip: str) -> str:
@@ -77,7 +45,9 @@ def login_blocked(session: Session, email: str, ip: str) -> bool:
 
 
 def record_failed_login(session: Session, email: str, ip: str) -> None:
-    session.add(SubmissionThrottle(key_hash=_login_key(email, ip), created_at=time.time()))
+    now = time.time()
+    session.exec(delete(SubmissionThrottle).where(SubmissionThrottle.created_at < now - LOGIN_WINDOW_SECONDS))
+    session.add(SubmissionThrottle(key_hash=_login_key(email, ip), created_at=now))
     session.commit()
 
 

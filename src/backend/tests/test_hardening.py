@@ -19,7 +19,7 @@ def make_course(client, admin, code):
 
 def make_inquiry(client, admin, code, launch=True):
     r = client.post("/api/inquiries", headers=admin,
-                    json={"courseCodes": [code], "intake": "2027/02", "audiences": ["student", "lecturer"]})
+                    json={"courseCodes": [code], "intake": "2027/02"})
     inquiry = r.json()[0]
     if launch:
         client.post(f"/api/inquiries/{inquiry['id']}/questions/approve", headers=admin)
@@ -52,7 +52,7 @@ def test_odd_tokens_are_refused_not_crashed(client):
 def test_impossible_intake_month_is_refused(client):
     admin = login(client, "admin@uni.edu")
     for intake in ("2027/00", "2027/13", "2027/99", "0000/01"):
-        r = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": intake, "audiences": ["student"]})
+        r = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["SOF106"], "intake": intake})
         assert r.status_code == 422, intake
 
 
@@ -74,7 +74,7 @@ def test_course_in_use_cannot_be_replaced_and_lecturer_answers_once(client):
     replace = {"code": "HRD101", "name": "Changed", "plan": plan[:1]}
     assert client.post("/api/courses", headers=admin, json=replace).status_code == 409
 
-    token = inquiry["surveyLinks"]["lecturer"].rsplit("/", 1)[1]
+    token = inquiry["surveyLink"].rsplit("/", 1)[1]
     answers = full_answers(client.get(f"/api/public/surveys/{token}", headers=lecturer).json())
     codes = together(6, lambda: client.post(f"/api/public/surveys/{token}", headers=lecturer, json={"answers": answers}))
     assert codes == [201] + [409] * 5

@@ -34,7 +34,7 @@ def optional_user(authorization: str = Header(default=""), session: Session = De
 
 
 # Who may do what. Lecturers never see or set up inquiries: they only answer open lecturer
-# surveys and review proposals at the lecturer stage. Students have no accounts at all.
+# surveys and review proposals at the lecturer stage.
 CourseEditors = Depends(require_roles(StaffRole.ADMIN))
 InquiryManagers = Depends(require_roles(StaffRole.ADMIN))
 InquiryViewers = Depends(require_roles(StaffRole.ADMIN, StaffRole.DEPT_HEAD, StaffRole.REGISTRAR))

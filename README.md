@@ -1,8 +1,8 @@
 # MomosaAI
 
-Collects anonymous workload feedback from students and lecturers, detects overloaded weeks, and **proposes** a rebalanced syllabus. People approve every change (lecturer -> head of department -> registrar); the agent never applies anything by itself.
+Collects anonymous workload feedback from lecturers, detects overloaded weeks, and **proposes** a rebalanced syllabus. People approve every change (lecturer -> head of department -> registrar); the agent never applies anything by itself.
 
-**Live:** https://momosaai.vercel.app (students open https://momosaai.vercel.app/surveys)
+**Live:** https://momosaai.vercel.app
 
 ## Run locally
 ```
@@ -10,7 +10,7 @@ cd src/backend && python3 -m venv .venv && ./.venv/bin/pip install -r requiremen
 ./.venv/bin/uvicorn app.main:app --port 8000
 cd src/frontend && npm install && npm run dev      # http://localhost:5173
 ```
-Demo staff accounts (local only, password `demo1234`): admin@uni.edu, lecturer@uni.edu, head@uni.edu, registrar@uni.edu. Students don't sign in: they open http://localhost:5173/surveys.
+Demo staff accounts (local only, password `demo1234`): admin@uni.edu, lecturer@uni.edu, head@uni.edu, registrar@uni.edu.
 
 Tests: `cd src/backend && ./.venv/bin/python -m pytest -q` (they never call the real Claude API).
 
@@ -26,7 +26,5 @@ Claude then reads uploaded syllabi, drafts the context questions of each survey'
 | Role | Can do |
 |---|---|
 | Admin | Upload proposed syllabi and prepare each course's assessments (questions, answers, criteria, marks), create inquiries, edit and approve survey questions, launch and close inquiries, edit, revise with the agent and submit proposals, export |
-| Head of department, registrar | Head of department: approve course assessments or request changes (registrars see approved ones only). Both: view inquiries; approve, request revision or reject at their stage; export |
-| Lecturer | Answer open lecturer surveys (once each, anonymously); review proposals at the lecturer stage on the Plan Review page: choose participants, decide, and send them the reviewed plan (inside the portal, under Shared Plans) |
-| Student (no account) | Answer open student surveys, anonymously |
-
+| Head of department, registrar | Head of department: approve course assessments or request changes (registrars see approved ones only). Both: view open inquiries; under Shared Plans, approve, request revision or reject closed inquiries' plans at their stage; export |
+| Lecturer | Answer open surveys (once each, anonymously); review proposals at the lecturer stage on the Plan Review page: choose participants, decide, and send them the reviewed plan (inside the portal, under Shared Plans) |

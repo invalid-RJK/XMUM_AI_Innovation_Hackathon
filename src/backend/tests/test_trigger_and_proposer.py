@@ -1,6 +1,4 @@
-import random
 
-from app.seed.simulated_responses import simulate_answers
 from app.services.proposal.schedule_constraint_validator import check_document, is_fixed_item, split_due
 from app.services.proposal.schedule_proposer import intake_start, propose_schedule
 from app.services.trigger.overload_trigger_engine import (
@@ -44,13 +42,12 @@ def test_trigger_not_fired_below_fraction():
     assert not d.fired and d.flagged_weeks == []
 
 
-def _decisions(course, students=60, lecturers=4):
+def _decisions(course, lecturers=4):
+    """Four lecturers who all rate the weeks with the most hours as overwhelming."""
     weeks = [w["week"] for w in course.plan]
-    rng = random.Random(7)
-    return [
-        evaluate_trigger(aggregate_group(g, simulate_answers(course, g, n, rng), weeks, invited, CONFIG), CONFIG)
-        for g, n, invited in (("student", students, 90), ("lecturer", lecturers, 4))
-    ]
+    heavy = {w["week"] for w in sorted(course.plan, key=lambda w: -w["hours"])[:4]}
+    answer = {"week_load": {str(w): 5 if w in heavy else 2 for w in weeks}, "overall_load": 4}
+    return [evaluate_trigger(aggregate_group("lecturer", [answer] * lecturers, weeks, 4, CONFIG), CONFIG)]
 
 
 def test_proposer_moves_coursework_and_respects_constraints(catalog_course):
@@ -79,7 +76,7 @@ def test_proposer_skips_holiday_weeks(catalog_course):
 
 def test_no_trigger_means_no_changes(catalog_course):
     course = catalog_course("SOF106")
-    draft = propose_schedule(course, "2026/09", _decisions(course, students=3, lecturers=1)[:1])
+    draft = propose_schedule(course, "2026/09", _decisions(course, lecturers=1))
     assert not draft.triggered and not draft.moves
     assert all(not w["changed"] for w in draft.document["weeks"])
 

@@ -3,7 +3,7 @@ import { CalendarClock, CheckCircle2, ChevronRight, ClipboardList } from "lucide
 import type { OpenSurvey } from "../../types/domain";
 import { fmtDateTime } from "../../utils/dateFormat";
 
-/** Issued surveys a respondent can answer. Shows nothing about results or other groups. */
+/** Open surveys a lecturer can answer. Shows nothing about results. */
 export default function OpenSurveyList({ surveys, emptyText }: { surveys: OpenSurvey[] | null; emptyText: string }) {
   if (!surveys) return <div className="card px-6 py-10 text-center text-slate-500">Loading surveys...</div>;
   if (!surveys.length) {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Upload, X } from "lucide-react";
-import type { CourseSummary, Group, Inquiry } from "../../types/domain";
+import type { CourseSummary, Inquiry } from "../../types/domain";
 import { api } from "../../api/apiClient";
 import { INTAKES } from "../../utils/intakes";
 
@@ -16,7 +16,6 @@ interface Props {
 export default function NewInquiryDialog({ courses, existing, onClose, onCreated }: Props) {
   const [intake, setIntake] = useState(INTAKES[0]);
   const [codes, setCodes] = useState<string[]>([]);
-  const [audiences, setAudiences] = useState<Group[]>(["student", "lecturer"]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -24,11 +23,11 @@ export default function NewInquiryDialog({ courses, existing, onClose, onCreated
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const submit = async () => {
-    if (!codes.length || !audiences.length) return;
+    if (!codes.length) return;
     setBusy(true);
     setError("");
     try {
-      onCreated(await api.post<Inquiry[]>("/api/inquiries", { courseCodes: codes, intake, audiences }));
+      onCreated(await api.post<Inquiry[]>("/api/inquiries", { courseCodes: codes, intake }));
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -67,7 +66,7 @@ export default function NewInquiryDialog({ courses, existing, onClose, onCreated
               </button>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              One inquiry is created for each selected course. Missing a course?{" "}
+              One inquiry is created for each selected course. It surveys the course's lecturers anonymously. Missing a course?{" "}
               <Link to="/assessments/upload" className="inline-flex items-center gap-1 font-medium text-navy-700 hover:underline">
                 <Upload className="size-3" /> Upload its syllabus
               </Link>
@@ -86,23 +85,6 @@ export default function NewInquiryDialog({ courses, existing, onClose, onCreated
             </div>
           </div>
 
-          <div>
-            <label className="text-sm font-medium">Survey audience</label>
-            <p className="mt-1 text-xs text-slate-500">Each group gets its own question set and anonymous link.</p>
-            <div className="mt-3 flex gap-3">
-              {(["student", "lecturer"] as Group[]).map((g) => (
-                <label
-                  key={g}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2.5 text-sm ${
-                    audiences.includes(g) ? "border-navy-900 bg-navy-900 text-white" : "border-slate-200"
-                  }`}
-                >
-                  <input type="checkbox" className="sr-only" checked={audiences.includes(g)} onChange={() => setAudiences(toggle(audiences, g))} />
-                  {g === "student" ? "Students" : "Lecturers"}
-                </label>
-              ))}
-            </div>
-          </div>
           {error && <p className="text-sm text-rose-600">{error}</p>}
         </div>
 
@@ -110,7 +92,7 @@ export default function NewInquiryDialog({ courses, existing, onClose, onCreated
           <p className="text-xs text-slate-500">Next: review and approve the survey questions, then set the deadline.</p>
           <div className="flex gap-2">
             <button onClick={onClose} className="btn-ghost">Cancel</button>
-            <button onClick={submit} disabled={busy || !codes.length || !audiences.length} className="btn-primary">
+            <button onClick={submit} disabled={busy || !codes.length} className="btn-primary">
               {busy ? "Drafting questions..." : `Create ${codes.length > 1 ? `${codes.length} inquiries` : "inquiry"}`}
             </button>
           </div>

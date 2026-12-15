@@ -16,7 +16,7 @@ def staff(client):
 
 
 def new_inquiry(client, admin, code="BSC125", intake="2030/02"):
-    return client.post("/api/inquiries", headers=admin, json={"courseCodes": [code], "intake": intake, "audiences": ["student"]}).json()[0]["id"]
+    return client.post("/api/inquiries", headers=admin, json={"courseCodes": [code], "intake": intake}).json()[0]["id"]
 
 
 def launch(client, admin, inquiry):
@@ -30,7 +30,7 @@ def proposal(client, admin, responses=0):
     inquiry = new_inquiry(client, admin)
     launch(client, admin, inquiry)
     if responses:
-        client.post(f"/api/inquiries/{inquiry}/simulate-responses", headers=admin, json={"group": "student", "count": responses})
+        client.post(f"/api/inquiries/{inquiry}/simulate-responses", headers=admin, json={"count": responses})
     client.post(f"/api/inquiries/{inquiry}/close", headers=admin)
     return client.get(f"/api/proposals/by-inquiry/{inquiry}", headers=admin).json()
 
@@ -76,10 +76,10 @@ def test_questions_stay_fixed_when_launched_during_a_redraft(client, staff, monk
     before = client.get(f"/api/inquiries/{inquiry}/questions", headers=admin).json()
     real, launched = inquiry_lifecycle.design_question_set, []
 
-    def slow(course, group, agent):
+    def slow(course, agent):
         if not launched:
             launched.append(launch(client, admin, inquiry))
-        questions, source = real(course, group, None)
+        questions, source = real(course, None)
         return [q | {"prompt": "Changed " + q["prompt"]} for q in questions], source
 
     monkeypatch.setattr(inquiry_lifecycle, "design_question_set", slow)
@@ -138,8 +138,8 @@ def test_database_stays_writable_while_claude_works(client, staff, monkeypatch):
         real = getattr(inquiry_lifecycle, name)
         monkeypatch.setattr(inquiry_lifecycle, name, lambda *a, _r=real, _n=name, **k: (assert_unlocked(_n), _r(*a, **k))[1])
     admin = staff["admin"]
-    r = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["BSC125", "BSC123"], "intake": "2031/02", "audiences": ["student"]})
+    r = client.post("/api/inquiries", headers=admin, json={"courseCodes": ["BSC125", "BSC123"], "intake": "2031/02"})
     assert r.status_code == 201 and len(r.json()) == 2
     launch(client, admin, r.json()[0]["id"])
     assert client.post(f"/api/inquiries/{r.json()[0]['id']}/close", headers=admin).status_code == 200
-    assert checked.count("design_question_set") == 4 and {"analyze_feedback", "draft_schedule"} <= set(checked)
+    assert checked.count("design_question_set") == 2 and {"analyze_feedback", "draft_schedule"} <= set(checked)

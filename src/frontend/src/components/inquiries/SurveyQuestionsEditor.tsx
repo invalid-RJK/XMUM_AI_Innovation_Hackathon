@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Plus, RefreshCw, Save, Sparkles, Trash2 } from "lucide-react";
-import type { Group, Inquiry, SurveyPart, SurveyQuestion } from "../../types/domain";
+import type { Inquiry, SurveyPart, SurveyQuestion } from "../../types/domain";
 import { api } from "../../api/apiClient";
 import { fmtDateTime } from "../../utils/dateFormat";
 import { SURVEY_PARTS } from "../survey/surveyParts";
 
-/** Questions the analysis reads: wording may change, but they can't be removed. */
+/** Questions every set keeps: wording may change, but they can't be removed. */
 const CORE_LABELS: Record<string, string> = {
   week_load: "Used by the workload trigger",
   overall_load: "Used by the workload trigger",
@@ -29,13 +29,11 @@ interface Props {
 }
 
 /**
- * Step 2 (survey designer): review the drafted questions for each surveyed group, edit them,
+ * Step 2 (survey designer): review the drafted questions, edit them,
  * redraft them, and approve them. An inquiry can only be launched once its questions are approved.
  */
 export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: Props) {
-  const groups = (["student", "lecturer"] as Group[]).filter((g) => inquiry.audiences.includes(g));
-  const [group, setGroup] = useState<Group>(groups[0] ?? "student");
-  const [sets, setSets] = useState<Record<Group, SurveyQuestion[]> | null>(null);
+  const [saved, setSaved] = useState<SurveyQuestion[] | null>(null);
   const [draft, setDraft] = useState<SurveyQuestion[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,13 +41,13 @@ export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: 
 
   useEffect(() => {
     let live = true;
-    api.get<Record<Group, SurveyQuestion[]>>(`/api/inquiries/${inquiry.id}/questions`).then((s) => live && setSets(s)).catch((e) => setError(e.message));
+    api.get<SurveyQuestion[]>(`/api/inquiries/${inquiry.id}/questions`).then((s) => live && setSaved(s)).catch((e) => setError(e.message));
     return () => {
       live = false;
     };
   }, [inquiry.id, inquiry.questions.source, inquiry.questions.approvedAt]);
 
-  const questions = draft ?? sets?.[group] ?? [];
+  const questions = draft ?? saved ?? [];
   const dirty = draft !== null;
 
   const run = async (fn: () => Promise<Inquiry>) => {
@@ -92,23 +90,9 @@ export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: 
             )}
           </p>
         </div>
-        {groups.length > 1 && (
-          <div className="flex rounded-xl border border-slate-200 p-1 text-sm">
-            {groups.map((g) => (
-              <button
-                key={g}
-                disabled={dirty}
-                onClick={() => setGroup(g)}
-                className={`rounded-lg px-3 py-1.5 font-semibold ${group === g ? "bg-navy-900 text-white" : "text-slate-600"} disabled:opacity-60`}
-              >
-                {g === "student" ? "Students" : "Lecturers"}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      {!sets ? (
+      {!saved ? (
         <p className="mt-4 text-sm text-slate-500">Loading questions...</p>
       ) : (
         SURVEY_PARTS.map((p, n) => (
@@ -169,7 +153,7 @@ export default function SurveyQuestionsEditor({ inquiry, editable, onChanged }: 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {dirty ? (
             <>
-              <button onClick={() => run(() => api.put<Inquiry>(`/api/inquiries/${inquiry.id}/questions`, { group, questions }))} disabled={busy} className="btn-primary">
+              <button onClick={() => run(() => api.put<Inquiry>(`/api/inquiries/${inquiry.id}/questions`, { questions }))} disabled={busy} className="btn-primary">
                 <Save className="size-4" /> Save changes
               </button>
               <button onClick={() => setDraft(null)} disabled={busy} className="btn-ghost">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Plus, Search } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRight, Plus, Search, X } from "lucide-react";
 import type { CourseSummary, Inquiry, InquiryStatus } from "../types/domain";
 import { api } from "../api/apiClient";
 import { useApiResource } from "../hooks/useApiResource";
@@ -13,19 +13,25 @@ import InquiryListCard from "../components/inquiries/InquiryListCard";
 import NewInquiryDialog from "../components/inquiries/NewInquiryDialog";
 import InquiryDetailsPanel from "../components/inquiries/InquiryDetailsPanel";
 
-type StatusTab = "all" | InquiryStatus;
-const TABS: StatusTab[] = ["all", "ongoing", "planned", "closed"];
+type StatusTab = "all" | Exclude<InquiryStatus, "closed">;
+const TABS: StatusTab[] = ["all", "ongoing", "planned"];
 const POLL_MS = 2000;
 
-/** Main page: list, filter and create course inquiries (inquiry-dashboard-template.png). */
+/**
+ * Main page: list, filter and create course inquiries (inquiry-dashboard-template.png).
+ * Only planned and ongoing ones: a closed inquiry leaves this page at once and continues under Shared Plans.
+ */
 export default function InquiryDashboardPage() {
-  const navigate = useNavigate();
   const now = useCurrentTime(1000);
   const session = useSession();
   const manage = canManageInquiries(session?.user.role);
   const { data, error, reload, setData } = useApiResource<Inquiry[]>("/api/inquiries", POLL_MS);
   const { data: courses } = useApiResource<CourseSummary[]>("/api/courses");
-  const inquiries = useMemo(() => data ?? [], [data]);
+  /** Closed here: hidden right away, although the server still needs a while to draft the plan. */
+  const [closing, setClosing] = useState<string[]>([]);
+  /** Closed since the page was opened, for the notice that links to Shared Plans. */
+  const [moved, setMoved] = useState<Inquiry[]>([]);
+  const inquiries = useMemo(() => (data ?? []).filter((i) => i.status !== "closed" && !closing.includes(i.id)), [data, closing]);
 
   const [query, setQuery] = useState("");
   const [courseFilter, setCourseFilter] = useState("all");
@@ -36,20 +42,19 @@ export default function InquiryDashboardPage() {
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
 
-  // When an inquiry we saw as ongoing comes back closed (deadline watcher), open its proposed syllabus.
+  // An inquiry we saw as ongoing comes back closed: its deadline passed, or another admin closed it.
   const lastStatus = useRef<Map<string, InquiryStatus> | null>(null);
   useEffect(() => {
     if (!data) return;
     const previous = lastStatus.current;
     lastStatus.current = new Map(data.map((i) => [i.id, i.status]));
-    if (!previous || dialogOpen) return;
-    const justClosed = data.find((i) => i.status === "closed" && previous.get(i.id) === "ongoing");
-    if (justClosed) navigate(`/syllabus/${justClosed.id}`);
-  }, [data, dialogOpen, navigate]);
+    const justClosed = data.filter((i) => i.status === "closed" && previous?.get(i.id) === "ongoing");
+    if (justClosed.length) setMoved((m) => [...m, ...justClosed.filter((i) => !m.some((x) => x.id === i.id))]);
+  }, [data]);
 
   const counts = useMemo(() => {
-    const c: Record<StatusTab, number> = { all: inquiries.length, ongoing: 0, planned: 0, closed: 0 };
-    inquiries.forEach((i) => c[i.status]++);
+    const c: Record<StatusTab, number> = { all: inquiries.length, ongoing: 0, planned: 0 };
+    inquiries.forEach((i) => i.status !== "closed" && c[i.status]++);
     return c;
   }, [inquiries]);
 
@@ -78,12 +83,20 @@ export default function InquiryDashboardPage() {
     if (created.length === 1) setDetailsId(created[0].id);
   };
 
-  const closeNow = async (id: string) => {
+  const closeNow = async (inquiry: Inquiry) => {
+    setDetailsId(null);
+    setActionError("");
+    setClosing((ids) => [...ids, inquiry.id]);
+    setMoved((m) => [...m, inquiry]);
     try {
-      await api.post(`/api/inquiries/${id}/close`);
-      navigate(`/syllabus/${id}`);
+      await api.post(`/api/inquiries/${inquiry.id}/close`);
     } catch (e) {
+      // Only the server knows whether it was closed before the error, so ask it again.
+      const now = await api.get<Inquiry>(`/api/inquiries/${inquiry.id}`).catch(() => null);
+      if (now?.status === "closed") return;
       setActionError((e as Error).message);
+      setMoved((m) => m.filter((i) => i.id !== inquiry.id));
+      setClosing((ids) => ids.filter((id) => id !== inquiry.id));
       void reload();
     }
   };
@@ -93,12 +106,11 @@ export default function InquiryDashboardPage() {
       <PageHero
         eyebrow="COURSE INQUIRIES"
         title="Find the overloaded weeks before they find you."
-        subtitle="Survey students and lecturers for each course and intake, set a deadline, and get a proposed, rebalanced syllabus when it closes."
+        subtitle="Survey each course and intake, set a deadline, and get a proposed, rebalanced syllabus based on the lecturers' answers when it closes. Closed inquiries continue under Shared Plans."
         stats={[
           { value: counts.all, label: "TOTAL" },
           { value: counts.ongoing, label: "ONGOING" },
           { value: counts.planned, label: "PLANNED" },
-          { value: counts.closed, label: "CLOSED" },
         ]}
         aside={
           manage && (
@@ -158,14 +170,28 @@ export default function InquiryDashboardPage() {
 
       {(error || actionError) && <p className="card border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-700">{actionError || `Could not reach the server: ${error}`}</p>}
 
+      {moved.length > 0 && (
+        <div role="status" className="card flex flex-wrap items-center gap-x-4 gap-y-2 border-emerald-200 bg-emerald-50 px-5 py-3 text-sm text-emerald-900">
+          <p className="min-w-0 flex-1">
+            <b>{moved.map((i) => `${i.courseCode} (${i.intake})`).join(", ")}</b> closed and moved to Shared Plans for approval.
+          </p>
+          <Link to="/shared-plans" className="inline-flex items-center gap-1 font-semibold hover:underline">
+            Open Shared Plans <ArrowRight className="size-4" />
+          </Link>
+          <button onClick={() => setMoved([])} aria-label="Dismiss" className="text-emerald-700 hover:text-emerald-900">
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+
       <section className="space-y-4">
         {!data && !error ? (
           <div className="card px-6 py-16 text-center text-slate-500">Loading inquiries...</div>
         ) : visible.length === 0 ? (
-          <div className="card border-dashed px-6 py-16 text-center text-slate-500">No inquiries match these filters.</div>
+          <div className="card border-dashed px-6 py-16 text-center text-slate-500">{inquiries.length ? "No inquiries match these filters." : "No open inquiries. Closed ones are under Shared Plans."}</div>
         ) : (
           visible.map((i) => (
-            <InquiryListCard key={i.id} inquiry={i} now={now} onOpenDetails={() => setDetailsId(i.id)} onOpenSyllabus={() => navigate(`/syllabus/${i.id}`)} />
+            <InquiryListCard key={i.id} inquiry={i} now={now} onOpenDetails={() => setDetailsId(i.id)} />
           ))
         )}
       </section>
@@ -173,14 +199,14 @@ export default function InquiryDashboardPage() {
       {dialogOpen && courses && (
         <NewInquiryDialog courses={courses} existing={inquiries} onClose={() => setDialogOpen(false)} onCreated={onCreated} />
       )}
-      {detailsInquiry && detailsInquiry.status !== "closed" && (
+      {detailsInquiry && (
         <InquiryDetailsPanel
           key={detailsInquiry.id}
           inquiry={detailsInquiry}
           now={now}
           onClose={() => setDetailsId(null)}
           onChanged={(u) => replaceInquiry(u, detailsInquiry.id)}
-          onCloseInquiryNow={() => closeNow(detailsInquiry.id)}
+          onCloseInquiryNow={() => closeNow(detailsInquiry)}
         />
       )}
     </div>

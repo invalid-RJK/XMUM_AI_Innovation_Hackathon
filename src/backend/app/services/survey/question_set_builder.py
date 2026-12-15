@@ -1,4 +1,4 @@
-"""Step 2: build the two-part survey for each respondent group.
+"""Step 2: build the two-part survey for the lecturers of a course.
 
 Part 1 ("timetable"): weekly workload, the timetable and managing time around the assessments.
 Part 2 ("difficulty"): how hard the course itself is, topic by topic.
@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from app.models import Course, RespondentGroup
+from app.models import Course
 from app.services.llm.prompt_guard import UNTRUSTED_DATA_RULE, clean_output, neutralize
 
 LIKERT_LABELS = ["Very light", "Light", "Manageable", "Heavy", "Overwhelming"]
@@ -35,47 +35,24 @@ COURSE_DIFFICULTY_KEY = "course_difficulty"
 COMMENT_KEY = "comment"
 
 
-def build_question_set(course: Course, group: RespondentGroup) -> list[dict[str, Any]]:
-    is_student = group == RespondentGroup.STUDENT
-    if is_student:
-        timetable = [
-            _number("independent_hours", "On average, how many hours per week do you spend on this course outside class?", 0, 60),
-            _agree("timetable_fit", "The class timetable leaves me enough time to prepare for this course's assessments."),
-            _agree("time_management", "I can plan my time well around this course's quizzes, assignments and exams."),
-            _agree("deadline_clustering", "Deadlines from this course often fall in the same weeks as deadlines from my other courses."),
-            _agree("burnout", "The workload in this course leaves me exhausted."),
-        ]
-        difficulty = [
-            _agree("difficulty", "The difficulty of the material matches the time available.", PART_DIFFICULTY),
-            _agree("prior_knowledge", "My earlier courses prepared me well for this one.", PART_DIFFICULTY),
-            _agree("assessment_difficulty", "The assessments are harder than what is taught in class.", PART_DIFFICULTY),
-        ]
-    else:
-        timetable = [
-            _number("grading_hours", "On average, how many hours per week do you spend grading for this course?", 0, 60),
-            _number("prep_hours", "On average, how many hours per week do you spend preparing teaching material?", 0, 60),
-            _number("contact_hours", "How many contact hours (lectures, labs, consultations) do you teach per week?", 0, 40),
-            _agree("timetable_fit", "The class timetable gives students enough time to prepare for the assessments."),
-            _agree("grading_pileup", "Grading for several assessments piles up in the same weeks."),
-        ]
-        difficulty = [
-            _agree("difficulty", "The teaching time is enough for the difficulty of the material.", PART_DIFFICULTY),
-            _agree("prior_knowledge", "Students arrive with the knowledge this course builds on.", PART_DIFFICULTY),
-        ]
-    return _arrange(_core(course, group), timetable + difficulty)
+def build_question_set(course: Course) -> list[dict[str, Any]]:
+    return _arrange(_core(course), [
+        _number("grading_hours", "On average, how many hours per week do you spend grading for this course?", 0, 60),
+        _number("prep_hours", "On average, how many hours per week do you spend preparing teaching material?", 0, 60),
+        _number("contact_hours", "How many contact hours (lectures, labs, consultations) do you teach per week?", 0, 40),
+        _agree("timetable_fit", "The class timetable gives students enough time to prepare for the assessments."),
+        _agree("grading_pileup", "Grading for several assessments piles up in the same weeks."),
+        _agree("difficulty", "The teaching time is enough for the difficulty of the material.", PART_DIFFICULTY),
+        _agree("prior_knowledge", "Students arrive with the knowledge this course builds on.", PART_DIFFICULTY),
+    ])
 
 
-def _core(course: Course, group: RespondentGroup) -> dict[str, dict[str, Any]]:
+def _core(course: Course) -> dict[str, dict[str, Any]]:
     """The fixed questions. Their wording may be edited, never their kind, part or options."""
-    is_student = group == RespondentGroup.STUDENT
     questions = [
         {
             "key": WEEK_GRID_KEY, "part": PART_TIMETABLE, "kind": "week_grid",
-            "prompt": (
-                "How heavy was (or will be) your workload in each week of this course?"
-                if is_student
-                else "How heavy is your teaching and grading workload in each week of this course?"
-            ),
+            "prompt": "How heavy is your teaching and grading workload in each week of this course?",
             "options": {
                 "weeks": [{"week": w["week"], "topic": w["topic"], "due": w.get("due", "")} for w in course.plan],
                 "scale": LIKERT_LABELS,
@@ -89,11 +66,7 @@ def _core(course: Course, group: RespondentGroup) -> dict[str, dict[str, Any]]:
         },
         {
             "key": TOPIC_GRID_KEY, "part": PART_DIFFICULTY, "kind": "week_grid",
-            "prompt": (
-                "How hard is each topic of this course for you?"
-                if is_student
-                else "How hard is each topic of this course for your students?"
-            ),
+            "prompt": "How hard is each topic of this course for your students?",
             "options": {
                 "weeks": [{"week": w["week"], "topic": w["topic"], "due": ""} for w in course.plan],
                 "scale": DIFFICULTY_LABELS,
@@ -196,17 +169,17 @@ class DesignedQuestionSet(BaseModel):
     questions: list[DesignedQuestion]
 
 
-DESIGN_SYSTEM = """You design a short, anonymous two-part survey about one university course. Its answers are used to
+DESIGN_SYSTEM = """You design a short, anonymous two-part survey for the lecturers who teach one university course. Its answers are used to
 propose a better semester timetable and a better topic plan for the course.
 
 Part "timetable": the class timetable, and managing time around this course's assessments (quizzes, assignments,
-  midterm, final exam or project): preparation time, deadline clustering, study or grading hours.
+  midterm, final exam or project): teaching preparation, grading hours, assessments that fall close together.
 Part "difficulty": how hard the course itself is: its topics, pace, required prior knowledge, and how demanding
   its assessments are compared with what is taught.
 
 The survey already contains, and you must NOT repeat: a 1-5 workload rating for every week, an overall 1-5
 workload rating, a 1-5 difficulty rating for every topic, an overall 1-5 difficulty rating, and an optional
-free-text comment. For the given respondent group write 2 to 4 additional questions for EACH part that help
+free-text comment. Write 2 to 4 additional questions for EACH part that help
 explain WHY weeks feel heavy or topics feel hard in THIS course. Name its real assessments and topics.
 
 - kind "likert": a statement answered on a 5-point agree/disagree scale. Write it as a statement.
@@ -225,7 +198,7 @@ def _course_outline(course: Course) -> str:
     return "\n".join(lines)
 
 
-def design_question_set(course: Course, group: RespondentGroup, agent: Any | None) -> tuple[list[dict[str, Any]], str]:
+def design_question_set(course: Course, agent: Any | None) -> tuple[list[dict[str, Any]], str]:
     """(questions, source). Claude writes only the context questions of each part; the scored items the
     code reads are always the fixed ones. A part Claude leaves empty gets its rule-based questions.
     Falls back to the rule-based set on any failure."""
@@ -235,7 +208,7 @@ def design_question_set(course: Course, group: RespondentGroup, agent: Any | Non
         try:
             answer = agent.structured(
                 "survey_design", system=DESIGN_SYSTEM, output=DesignedQuestionSet, effort="low",
-                prompt=f"Respondent group: {group.value}s\n\n<course>\n{_course_outline(course)}\n</course>",
+                prompt=f"<course>\n{_course_outline(course)}\n</course>",
             )
             extras = []
             for q in answer.questions[:8]:
@@ -252,21 +225,21 @@ def design_question_set(course: Course, group: RespondentGroup, agent: Any | Non
                 used = {q["key"] for q in extras}
                 for part in PARTS:
                     if not any(q["part"] == part for q in extras):
-                        extras += [q for q in build_question_set(course, group)
+                        extras += [q for q in build_question_set(course)
                                    if q["part"] == part and q["key"] not in CORE_KEYS and q["key"] not in used]
-                core = list(_core(course, group).values())
-                return normalize_question_set(course, group, [*core, *extras]), "llm"
+                core = list(_core(course).values())
+                return normalize_question_set(course, [*core, *extras]), "llm"
         except (LLMFailed, QuestionSetError):
             pass
-    return build_question_set(course, group), "rule-based"
+    return build_question_set(course), "rule-based"
 
 
-def normalize_question_set(course: Course, group: RespondentGroup, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def normalize_question_set(course: Course, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate an edited (or designed) question set. The core questions must stay, keep their
     part, kind and options (only their wording may change); extra questions may be likert, number or text."""
     if not isinstance(incoming, list) or len(incoming) > MAX_QUESTIONS:
         raise QuestionSetError(f"A survey has at most {MAX_QUESTIONS} questions.")
-    core = _core(course, group)
+    core = _core(course)
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for raw in incoming:
