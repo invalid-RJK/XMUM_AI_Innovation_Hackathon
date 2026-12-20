@@ -9,4 +9,4 @@ src/frontend/dist
 .env*
 # Internal notes and the screenshot with a real student record: never uploaded by CLI deploys.
 CLAUDE.md
-references/inquiry-details-panel-template.png
+references/
